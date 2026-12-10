@@ -47,6 +47,17 @@ test("设置页注册为 settings 入口且不泄露 AppSecret", () => {
   assert.match(res.state.body, /已保存（留空则保持不变）/);
 });
 
+test("设置页内联脚本能被浏览器解析（字符串里的换行必须转义）", () => {
+  const h = harness();
+  const res = response();
+  h.pages[0].handler({}, res);
+  const script = res.state.body.match(/<script>([\s\S]*)<\/script>/);
+  assert.ok(script, "设置页应包含内联脚本");
+  // 脚本里出现未转义的换行会直接让整段 <script> 语法错误，页面所有按钮随之失效。
+  assert.doesNotThrow(() => new Function(script![1]));
+  assert.ok(script![1].includes("value.split('\\n')"), "换行符必须写成 \\n 两个字符，不能是真实换行");
+});
+
 test("状态接口返回事件表与连接状态", async () => {
   const h = harness();
   const handler = h.apis.find((item) => item.path.endsWith("/api/status"))!.handler;

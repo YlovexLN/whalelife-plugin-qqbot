@@ -151,7 +151,7 @@ function html(settings: Settings, status: any): string {
 const SCRIPT = [
   "const api = (path, body) => fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body||{})}).then(r => r.json());",
   "const $ = (id) => document.getElementById(id);",
-  "const lines = (value) => value.split('\n').map(s => s.trim()).filter(Boolean);",
+  "const lines = (value) => value.split('\\n').map(s => s.trim()).filter(Boolean);",
   "function paint(status) {",
   "  $('gw').textContent = status.label;",
   "  $('detail').textContent = status.detail || '';",
