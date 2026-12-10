@@ -11,8 +11,9 @@ import type { PluginContext } from "./context.ts";
 
 const BASE = "/plugins/qqbot/";
 
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+function escapeHtml(value: unknown): string {
+  // 配置缺字段时不能让整页渲染抛错：插件页面一旦异常，宿主会卸载整个插件。
+  return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function json(res: any, status: number, value: unknown) {
@@ -133,8 +134,7 @@ function html(settings: Settings, status: any): string {
     "</span> 条 · 失败 <span id=\"fail\">", String(status.failed), "</span> 条 · intents ", String(status.intents), "</p>",
     "<div class=\"row\"><button id=\"refresh\">刷新状态</button><button id=\"test\">测试连接</button>",
     "<span class=\"muted\" id=\"updated\"></span></div>",
-    "<div class=\"row\" id=\"results\"><span id=\"refreshResult\" class=\"hint\"></span>",
-    "<span id=\"testResult\" class=\"hint\"></span></div>",
+    "<p class=\"hint\" id=\"actionResult\"></p>",
     "<p class=\"hint\" id=\"lastDelivery\">", escapeHtml(deliveryText(status.lastDelivery)), "</p></section>",
     "<form id=\"form\" class=\"card\">",
     "<label for=\"appId\">AppID</label><input id=\"appId\" type=\"text\" value=\"", escapeHtml(view.appId), "\" placeholder=\"机器人 AppID\">",
@@ -161,8 +161,8 @@ function html(settings: Settings, status: any): string {
     "<label for=\"segmentDelimiters\">额外分段标点</label><input id=\"segmentDelimiters\" type=\"text\" maxlength=\"40\" value=\"", escapeHtml(view.segmentDelimiters), "\" placeholder=\"默认按 。！？!?；;… 与换行分段\">",
     "<label for=\"segmentIntervalMs\">分段发送间隔（毫秒）</label><input id=\"segmentIntervalMs\" type=\"number\" min=\"0\" max=\"10000\" value=\"", String(view.segmentIntervalMs), "\">",
     "</fieldset>",
-    "<label for=\"allowUsers\">用户白名单</label><textarea id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\">", escapeHtml(view.allowUsers.join("\n")), "</textarea>",
-    "<label for=\"allowGroups\">群白名单</label><textarea id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\">", escapeHtml(view.allowGroups.join("\n")), "</textarea>",
+    "<label for=\"allowUsers\">用户白名单</label><textarea id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\">", escapeHtml((view.allowUsers ?? []).join("\n")), "</textarea>",
+    "<label for=\"allowGroups\">群白名单</label><textarea id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\">", escapeHtml((view.allowGroups ?? []).join("\n")), "</textarea>",
     "<div class=\"row\" style=\"margin-top:16px\"><button class=\"primary\" id=\"save\" type=\"submit\">保存并重连</button></div>",
     "<p id=\"saveResult\" class=\"hint\"></p></form>",
     "<section class=\"card\"><h2 style=\"font-size:15px;margin:0 0 8px\">最近事件</h2><div id=\"events\">", eventsTable(status), "</div></section>",
@@ -176,6 +176,12 @@ const SCRIPT = [
   "const $ = (id) => document.getElementById(id);",
   "const lines = (value) => value.split('\\n').map(s => s.trim()).filter(Boolean);",
   "const settled = new Set(['online', 'error', 'idle', 'stopped']);",
+  "// 两个按钮共用同一行提示位：点哪个就替换成哪个的结果，位置始终固定。",
+  "function show(text, ok) {",
+  "  const el = $('actionResult');",
+  "  el.className = 'hint ' + (ok ? 'ok' : 'bad');",
+  "  el.textContent = text;",
+  "}",
   "const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));",
   "function stamp() { return new Date().toLocaleTimeString(); }",
   "function paint(status) {",
@@ -207,13 +213,12 @@ const SCRIPT = [
   "let busy = false;",
   "$('refresh').onclick = async () => {",
   "  const status = await refresh();",
-  "  const el = $('refreshResult');",
-  "  el.className = status ? 'ok' : 'bad';",
-  "  el.textContent = status ? '状态已刷新：' + status.label + ' · 收到 ' + status.received + ' 条 · 已回复 ' + status.replied + ' 条' : '刷新失败，请稍后重试';",
+  "  if (status) show('状态已刷新：' + status.label + ' · 收到 ' + status.received + ' 条 · 已回复 ' + status.replied + ' 条', true);",
+  "  else show('刷新失败，请稍后重试', false);",
   "};",
   "$('test').onclick = async () => {",
-  "  const button = $('test'); button.disabled = true; $('testResult').textContent = '正在连接…';",
-  "  try { const r = await api('/plugins/qqbot/api/test'); $('testResult').className = r.ok ? 'ok' : 'bad'; $('testResult').textContent = r.detail; }",
+  "  const button = $('test'); button.disabled = true; show('正在连接…', true);",
+  "  try { const r = await api('/plugins/qqbot/api/test'); show(r.detail, r.ok); }",
   "  finally { button.disabled = false; }",
   "};",
   "$('form').onsubmit = async (event) => {",

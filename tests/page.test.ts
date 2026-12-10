@@ -99,14 +99,25 @@ test("保存后轮询到已连接，不再停在「正在重连」（页面脚�
   });
   // 轮询用 setTimeout 间隔，测试里同步执行，避免真的等待。
   new Function("document", "fetch", "setInterval", "setTimeout", script)(document, fetch, () => 0, (fn: () => void) => { fn(); return 0; });
+  const nodeIds = res.state.body.match(/id="([^"]+)"/g)!.map((item: string) => item.slice(4, -1));
   await nodes.form.onsubmit({ preventDefault() {} });
   assert.equal(nodes.gw.textContent, "已连接", "轮询后状态应更新为已连接");
   assert.equal(nodes.saveResult.textContent, "已保存，已连接。", "重连完成后不应继续显示「正在重连」");
   assert.equal(nodes.appSecret.value, "", "保存成功后应清空密码框");
   assert.match(nodes.updated.textContent, /^更新于 /, "页面应显示最后更新时间，刷新才有可见反馈");
   await nodes.refresh.onclick();
-  assert.equal(nodes.refreshResult.className, "ok", "点刷新后应有绿色提示");
-  assert.match(nodes.refreshResult.textContent, /^状态已刷新：已连接 · 收到 2 条/);
+  assert.match(nodes.actionResult.className, /ok/, "点刷新后应有绿色提示");
+  assert.match(nodes.actionResult.textContent, /^状态已刷新：已连接 · 收到 2 条/);
+  // 两个按钮共用同一行提示位：点「测试连接」要把同一处绿字换成测试结果，而不是另起一行。
+  const fetchTest = async (path: string) => ({
+    json: async () => path.endsWith("/api/test")
+      ? { ok: true, detail: "连接成功：凭证有效" }
+      : { ok: true, status: online },
+  });
+  new Function("document", "fetch", "setInterval", "setTimeout", script)(document, fetchTest, () => 0, (fn: () => void) => { fn(); return 0; });
+  await nodes.test.onclick();
+  assert.equal(nodes.actionResult.textContent, "连接成功：凭证有效", "测试结果应替换刷新结果，位置不变");
+  assert.equal(nodeIds.filter((id: string) => id.endsWith("Result") && id !== "saveResult").length, 1, "只应有一个按钮结果位");
 });
 
 test("保存后连接失败会说明原因，而不是一直显示正在重连", async () => {
@@ -137,4 +148,19 @@ test("设置页包含分段配置与上次发送回执", () => {
   assert.match(res.state.body, /id="segmentDelimiters"/);
   assert.match(res.state.body, /id="segmentIntervalMs"/);
   assert.match(res.state.body, /还没有发送记录/);
+});
+
+test("旧配置缺少分段字段时设置页仍能渲染（不抛错、不拖垮插件）", () => {
+  const pages: any[] = [];
+  const apis: any[] = [];
+  const ctx: any = { web: { page(p: string, h: any, e: any) { pages.push({ p, h, e }); return () => {}; }, api(p: string, h: any) { apis.push({ p, h }); return () => {}; } } };
+  // 模拟只有旧字段、尚未写入 segment* 的配置对象。
+  const legacy: any = { appId: "APP1", appSecret: "S", permission: "full", direct: true, group: true, groupSession: "member", allowActiveMessage: false, maxChars: 1800, allowUsers: [], allowGroups: [] };
+  registerSettingsPage(ctx, { settings: legacy, status: () => ({ gateway: "idle", detail: "", received: 0, replied: 0, failed: 0, intents: 0, events: [], lastDelivery: null }), update: async (n: unknown) => ({ ...legacy, ...(n as any) }) });
+  const res = response();
+  assert.doesNotThrow(() => pages[0].h({}, res));
+  assert.equal(res.state.status, 200);
+  assert.match(res.state.body, /id="segmentEnabled"/);
+  assert.match(res.state.body, /id="segmentDelimiters" type="text"/);
+  assert.match(res.state.body, /maxlength="40" value=""/);
 });
