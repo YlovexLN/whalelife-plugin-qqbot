@@ -129,16 +129,41 @@ src/tools.ts      模型工具
 
 ## 打包与发布
 
-发行包用 WhaleLife 主仓的打包工具生成，命令**从主仓根目录**执行：
+打包和发布都由 GitHub Actions 完成，不需要本地准备主仓。
+
+### 发版：推标签触发
+
+1. 改 `plugin.yaml` 的 `version`（同时改 `package.json` 与本文开头的版本号），提交并推送到 `main`。
+2. 打同版本标签并推送：
+
+   ```sh
+   git tag -a v0.0.3 -m "qqbot 0.0.3"
+   git push origin v0.0.3
+   ```
+
+3. `发布插件包`工作流会核对标签与 `plugin.yaml` 版本一致、跑测试和类型检查、生成 `.wlpkg.gz`、解包自检，再创建正式 Release 并附上安装包、字节数与 SHA-256。
+
+被拦下的情况：标签与版本不一致、测试失败、该标签已有 Release（附件不可改写，须升版重发）。
+
+### 冒烟：推代码触发
+
+推任意分支或开 PR 会跑 `冒烟测试`：单元测试、`tsc --noEmit`，外加一次**打包预演**（产物只作为 Actions 工件保留 7 天，不发布）。打包问题在打标签之前就能发现。
+
+### 本地预览
+
+打包器在 WhaleLife 主仓，本仓用 `.github/scripts/build-package.sh` 按固定引用拉取，也可以直接跑：
 
 ```sh
-node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out
+bash .github/scripts/build-package.sh . /tmp/qqbot-dist        # 默认主仓 v0.1.15
+bash .github/scripts/build-package.sh . /tmp/qqbot-dist v0.1.15
 ```
 
-- 输出目录必须在**插件目录之外**。打包器用相对路径判断归属，落在插件目录内会直接报错「请选择插件目录以外的输出位置」，所以不要在本仓里建 `release-out/`。
-- 生成的文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.2.wlpkg.gz`；终端会同时输出 `sizeBytes` 与 `sha256`。
-- 只有与 `plugin.yaml` 版本一致的**正式** GitHub Release 才挂这个附件，发行说明里写明字节数与 SHA-256，投稿与复审按主仓 `market/community-packages.md` 走。
-- `README.md`、`AGENTS.md`、`tests/` 都在发行包内（v0.0.2 共 30 个文件），因此文档改动只随**下一个版本**进附件，已发布的附件不重发。
+也可以在已检出的主仓里直接执行 `node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out`。
+
+- 输出目录必须在**插件目录之外**，落在插件目录内打包器会报「请选择插件目录以外的输出位置」。
+- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.2.wlpkg.gz`。
+- 只有与 `plugin.yaml` 版本一致的**正式** Release 才挂这个附件；投稿与复审按主仓 `market/community-packages.md` 走。
+- `.github/` 不会进发行包（打包器排除点号开头的路径），`README.md`、`AGENTS.md`、`tests/` 则会进包，所以文档改动只随**下一个版本**生效，已发布的附件不重发。
 
 ## 许可
 

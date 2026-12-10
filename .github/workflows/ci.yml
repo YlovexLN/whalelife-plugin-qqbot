@@ -1,0 +1,78 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 推代码触发冒烟：单元测试、类型检查，外加一次打包预演（只上传工件，不发布）。
+# 用 branches 过滤，所以推标签只走 release.yml，不会重复触发。
+name: 冒烟测试
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WHALELIFE_REF: v0.1.15
+
+jobs:
+  test:
+    name: 测试与类型检查
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 安装开发依赖
+        run: npm install --no-audit --no-fund
+
+      - name: 单元测试
+        run: node --test --test-concurrency=1 tests/*.test.ts
+
+      - name: 类型检查
+        run: npx tsc --noEmit
+
+  package:
+    name: 打包预演
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 取插件版本
+        id: version
+        run: echo "version=$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: 打包并自检
+        run: |
+          set -euo pipefail
+          bash .github/scripts/build-package.sh "$PWD" "$RUNNER_TEMP/dist" "$WHALELIFE_REF"
+          pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
+          node .github/scripts/verify-package.mjs "$pkg" "${{ steps.version.outputs.version }}"
+
+      - name: 上传打包产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: qqbot-${{ steps.version.outputs.version }}-preview
+          path: ${{ runner.temp }}/dist/*.wlpkg.gz
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,133 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 推 v* 标签时打包并发正式 Release；workflow_dispatch 默认只预演（dry_run=true），不产生 Release。
+# 打包器来自主仓 iinukami/whalelife 的固定引用，本仓不复制一份。
+name: 发布插件包
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 只打包不发布
+        type: boolean
+        default: true
+      whalelife_ref:
+        description: 主仓引用（tag 或 commit）
+        type: string
+        default: v0.1.15
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WHALELIFE_REF: ${{ inputs.whalelife_ref || 'v0.1.15' }}
+
+jobs:
+  release:
+    name: 打包并发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 核对标签与插件版本
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = "tag" ] && [ "v$version" != "$REF_NAME" ]; then
+            echo "标签 $REF_NAME 与 plugin.yaml 的版本 $version 不一致" >&2
+            exit 1
+          fi
+
+      - name: 跑测试与类型检查
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          node --test --test-concurrency=1 tests/*.test.ts
+          npx tsc --noEmit
+
+      - name: 检查该版本是否已发布
+        if: github.ref_type == 'tag' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在；附件不可改写，请升版后重新打标签" >&2
+            exit 1
+          fi
+
+      - name: 打包
+        id: pack
+        run: |
+          set -euo pipefail
+          bash .github/scripts/build-package.sh "$PWD" "$RUNNER_TEMP/dist" "$WHALELIFE_REF"
+          pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
+          node .github/scripts/verify-package.mjs "$pkg" "${{ steps.version.outputs.version }}"
+
+      - name: 生成发行说明
+        env:
+          PKG_NAME: ${{ steps.pack.outputs.filename }}
+          PKG_SIZE: ${{ steps.pack.outputs.size }}
+          PKG_SHA: ${{ steps.pack.outputs.sha256 }}
+          PLUGIN_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## 安装包"
+            echo
+            echo "- 文件：`$PKG_NAME`"
+            echo "- 大小：$PKG_SIZE 字节"
+            echo "- SHA-256：`$PKG_SHA`"
+            echo "- 插件版本：`$PLUGIN_VERSION`"
+            echo "- 打包器：`iinukami/whalelife@$WHALELIFE_REF`"
+            echo
+            echo "## 本版提交"
+            echo
+            echo "```"
+            git log -1 --format='%h %s'
+            echo "```"
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: 发布
+        if: github.ref_type == 'tag' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
+          gh release create "$TAG" "$pkg" \
+            --title "qqbot ${{ steps.version.outputs.version }}" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) \(.digest)"'
+
+      - name: 上传预演产物
+        if: github.ref_type != 'tag' || inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: qqbot-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/dist/*.wlpkg.gz
+          if-no-files-found: error
+          retention-days: 7
