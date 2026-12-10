@@ -124,6 +124,19 @@ src/page.ts       控制台设置页与接口
 src/tools.ts      模型工具
 ```
 
+## 打包与发布
+
+发行包用 WhaleLife 主仓的打包工具生成，命令**从主仓根目录**执行：
+
+```sh
+node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out
+```
+
+- 输出目录必须在**插件目录之外**。打包器用相对路径判断归属，落在插件目录内会直接报错「请选择插件目录以外的输出位置」，所以不要在本仓里建 `release-out/`。
+- 生成的文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.1.wlpkg.gz`；终端会同时输出 `sizeBytes` 与 `sha256`。
+- 只有与 `plugin.yaml` 版本一致的**正式** GitHub Release 才挂这个附件，发行说明里写明字节数与 SHA-256，投稿与复审按主仓 `market/community-packages.md` 走。
+- `README.md`、`AGENTS.md`、`tests/` 都在发行包内（v0.0.1 共 30 个文件），因此文档改动只随**下一个版本**进附件，已发布的附件不重发。
+
 ## 许可
 
 Copyright (c) 2026 iinukami and contributors.
