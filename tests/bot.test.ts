@@ -85,6 +85,7 @@ test("发送文本走单聊消息接口", async () => {
   const post = h.calls.find((call) => call.url.includes("/v2/users/U1/messages"));
   assert.ok(post);
   assert.equal(JSON.parse(post.init.body).content, "你好");
+  assert.equal(h.bot.status().lastDelivery?.status, "sent");
 });
 
 test("stop 之后释放渠道并停止网关", async () => {

@@ -1,0 +1,79 @@
+/*! Copyright (c) 2026 iinukami and contributors.
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { segmentText } from "../src/segment.ts";
+import { sanitize } from "../src/config.ts";
+
+const join = (segments: string[]) => segments.join("");
+
+test("中文句末标点是自然边界，且不丢字不改顺序", () => {
+  const text = "你好。今天天气不错！要出去走走吗？我在楼下等你。";
+  const segments = segmentText({ text, maxChars: 10, minChars: 2 });
+  assert.ok(segments.length > 1);
+  assert.equal(join(segments), text);
+  assert.ok(segments.every((segment) => segment.length <= 10));
+  assert.equal(segments[0], "你好。今天天气不错！");
+  assert.ok(segments.slice(0, -1).every((segment) => /[。！？]$/.test(segment)));
+});
+
+test("连续换行不产生空白段，也不吞掉字符", () => {
+  const text = "第一段\n\n\n第二段";
+  const segments = segmentText({ text, maxChars: 4, minChars: 1 });
+  assert.equal(join(segments), text);
+  assert.ok(segments.every((segment) => segment.trim().length > 0));
+  assert.equal(segments.length, 2);
+});
+
+test("超长段落按上限兜底拆分", () => {
+  const text = "字".repeat(1000);
+  const segments = segmentText({ text, maxChars: 100 });
+  assert.equal(segments.length, 10);
+  assert.ok(segments.every((segment) => segment.length === 100));
+  assert.equal(join(segments), text);
+});
+
+test("空文本与纯空白不产生分段", () => {
+  assert.deepEqual(segmentText({ text: "", maxChars: 100 }), []);
+  assert.deepEqual(segmentText({ text: "   \n\t ", maxChars: 100 }), []);
+});
+
+test("自定义标点里的正则元字符只当普通字符", () => {
+  const text = "甲[乙(丙\\丁";
+  const segments = segmentText({ text, maxChars: 2, minChars: 1, delimiters: "[\\(\\^$.*+?)" });
+  assert.equal(join(segments), text);
+  assert.ok(segments.every((segment) => segment.length <= 2));
+});
+
+test("不会把代理对（emoji）切成两半", () => {
+  const text = "😀".repeat(80);
+  const segments = segmentText({ text, maxChars: 10 });
+  assert.equal(join(segments), text);
+  assert.ok(segments.every((segment) => !/[\uD800-\uDBFF]$/.test(segment)));
+});
+
+test("句子按容量合并，不是一句一条", () => {
+  const text = "一。二。三。四。";
+  const segments = segmentText({ text, maxChars: 4, minChars: 1 });
+  assert.deepEqual(segments, ["一。二。", "三。四。"]);
+});
+
+test("分段配置收敛：非法值回退，关闭是默认", () => {
+  const defaults = sanitize({});
+  assert.equal(defaults.segmentEnabled, false);
+  assert.equal(defaults.segmentMaxChars, 300);
+  assert.equal(defaults.segmentIntervalMs, 400);
+  const clamped = sanitize({
+    segmentEnabled: true, segmentDirect: false, segmentGroup: true,
+    segmentMaxChars: 1, segmentMinChars: 99999, segmentIntervalMs: -5,
+    segmentDelimiters: "，、".repeat(40),
+  });
+  assert.equal(clamped.segmentEnabled, true);
+  assert.equal(clamped.segmentDirect, false);
+  assert.equal(clamped.segmentMaxChars, 50);
+  assert.equal(clamped.segmentMinChars, 1000);
+  assert.equal(clamped.segmentIntervalMs, 0);
+  assert.ok(clamped.segmentDelimiters.length <= 40);
+});

@@ -22,8 +22,21 @@ export type Settings = {
   groupSession: GroupSession;
   /** 被动回复窗口过期或次数用尽后，是否改发主动消息。 */
   allowActiveMessage: boolean;
-  /** 单条发出的最大字符数，超长按段落切分发送。 */
+  /** 单条发出的最大字符数（平台硬上限），超长按段落切分发送。 */
   maxChars: number;
+  /** 是否把一条完整回复拆成多条消息依次发送；关闭时保持单条行为。 */
+  segmentEnabled: boolean;
+  /** 分段适用的场景。 */
+  segmentDirect: boolean;
+  segmentGroup: boolean;
+  /** 单段最大字符数；不超过 maxChars。 */
+  segmentMaxChars: number;
+  /** 尾段短于该长度时并入上一段。 */
+  segmentMinChars: number;
+  /** 额外的分段标点，按字符处理，正则元字符只当普通字符。 */
+  segmentDelimiters: string;
+  /** 相邻两段之间的等待毫秒数。 */
+  segmentIntervalMs: number;
   /** 白名单：为空表示不限制。 */
   allowUsers: string[];
   allowGroups: string[];
@@ -43,6 +56,13 @@ export const DEFAULTS: Settings = {
   groupSession: "member",
   allowActiveMessage: false,
   maxChars: 1800,
+  segmentEnabled: false,
+  segmentDirect: true,
+  segmentGroup: true,
+  segmentMaxChars: 300,
+  segmentMinChars: 40,
+  segmentDelimiters: "",
+  segmentIntervalMs: 400,
   allowUsers: [],
   allowGroups: [],
   reconnectMaxMs: 60000,
@@ -90,6 +110,13 @@ export function sanitize(raw: unknown): Settings {
     groupSession: groupSession === "group" ? "group" : "member",
     allowActiveMessage: flag(source.allowActiveMessage, DEFAULTS.allowActiveMessage),
     maxChars: whole(source.maxChars, DEFAULTS.maxChars, 100, 5000),
+    segmentEnabled: flag(source.segmentEnabled, DEFAULTS.segmentEnabled),
+    segmentDirect: flag(source.segmentDirect, DEFAULTS.segmentDirect),
+    segmentGroup: flag(source.segmentGroup, DEFAULTS.segmentGroup),
+    segmentMaxChars: whole(source.segmentMaxChars, DEFAULTS.segmentMaxChars, 50, 5000),
+    segmentMinChars: whole(source.segmentMinChars, DEFAULTS.segmentMinChars, 20, 1000),
+    segmentDelimiters: text(source.segmentDelimiters, DEFAULTS.segmentDelimiters, 40).trim(),
+    segmentIntervalMs: whole(source.segmentIntervalMs, DEFAULTS.segmentIntervalMs, 0, 10000),
     allowUsers: textList(source.allowUsers),
     allowGroups: textList(source.allowGroups),
     reconnectMaxMs: whole(source.reconnectMaxMs, DEFAULTS.reconnectMaxMs, 1000, 600000),

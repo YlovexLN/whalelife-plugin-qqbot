@@ -124,3 +124,17 @@ test("保存后连接失败会说明原因，而不是一直显示正在重连",
   assert.equal(nodes.saveResult.className, "bad");
   assert.match(nodes.saveResult.textContent, /连接失败：凭证无效/);
 });
+
+test("设置页包含分段配置与上次发送回执", () => {
+  const h = harness();
+  const res = response();
+  h.pages[0].handler({}, res);
+  assert.match(res.state.body, /id="segmentEnabled"/);
+  assert.match(res.state.body, /id="segmentDirect"/);
+  assert.match(res.state.body, /id="segmentGroup"/);
+  assert.match(res.state.body, /id="segmentMaxChars"/);
+  assert.match(res.state.body, /id="segmentMinChars"/);
+  assert.match(res.state.body, /id="segmentDelimiters"/);
+  assert.match(res.state.body, /id="segmentIntervalMs"/);
+  assert.match(res.state.body, /还没有发送记录/);
+});

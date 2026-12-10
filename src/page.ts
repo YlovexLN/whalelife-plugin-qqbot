@@ -80,6 +80,16 @@ function statusText(status: any): string {
   return map[status.gateway] ?? String(status.gateway);
 }
 
+function deliveryText(report: any): string {
+  if (!report) return "还没有发送记录。";
+  const labels: Record<string, string> = {
+    sent: "全部送达", partial: "部分送达", failed: "未送达", unknown: "结果未知", cancelled: "已取消",
+  };
+  const time = String(report.at ?? "").replace("T", " ").slice(11, 19);
+  return "上次发送 " + time + " · " + report.sent + "/" + report.total + " 段已确认 · " +
+    (labels[report.status] ?? String(report.status)) + (report.segmented ? "（分段）" : "");
+}
+
 function eventsTable(status: any): string {
   if (!status.events.length) return "<p class=\"muted\">还没有收到事件。</p>";
   const rows = status.events.slice().reverse().map((event: any) =>
@@ -124,7 +134,8 @@ function html(settings: Settings, status: any): string {
     "<div class=\"row\"><button id=\"refresh\">刷新状态</button><button id=\"test\">测试连接</button>",
     "<span class=\"muted\" id=\"updated\"></span></div>",
     "<div class=\"row\" id=\"results\"><span id=\"refreshResult\" class=\"hint\"></span>",
-    "<span id=\"testResult\" class=\"hint\"></span></div></section>",
+    "<span id=\"testResult\" class=\"hint\"></span></div>",
+    "<p class=\"hint\" id=\"lastDelivery\">", escapeHtml(deliveryText(status.lastDelivery)), "</p></section>",
     "<form id=\"form\" class=\"card\">",
     "<label for=\"appId\">AppID</label><input id=\"appId\" type=\"text\" value=\"", escapeHtml(view.appId), "\" placeholder=\"机器人 AppID\">",
     "<label for=\"appSecret\">AppSecret</label><input id=\"appSecret\" type=\"password\" value=\"\" placeholder=\"", escapeHtml(secretHint), "\">",
@@ -139,7 +150,17 @@ function html(settings: Settings, status: any): string {
     "<option value=\"member\"", view.groupSession === "member" ? " selected" : "", ">每位群成员独立会话</option>",
     "<option value=\"group\"", view.groupSession === "group" ? " selected" : "", ">整群共用一个会话</option></select>",
     "<label><input id=\"allowActiveMessage\" type=\"checkbox\"", view.allowActiveMessage ? " checked" : "", "> 允许主动消息（被动回复窗口结束后继续发送，受平台频控）</label>",
-    "<label for=\"maxChars\">单条最大字符数</label><input id=\"maxChars\" type=\"number\" min=\"100\" max=\"5000\" value=\"", String(view.maxChars), "\">",
+    "<label for=\"maxChars\">单条最大字符数（平台硬上限）</label><input id=\"maxChars\" type=\"number\" min=\"100\" max=\"5000\" value=\"", String(view.maxChars), "\">",
+    "<fieldset class=\"card\"><legend>分段发送</legend>",
+    "<p class=\"hint\">模型仍然只生成一次完整回复；插件按句末标点或换行拆成多条，按顺序发送。关闭时保持单条行为。</p>",
+    "<label><input id=\"segmentEnabled\" type=\"checkbox\"", view.segmentEnabled ? " checked" : "", "> 启用分段发送</label>",
+    "<label><input id=\"segmentDirect\" type=\"checkbox\"", view.segmentDirect ? " checked" : "", "> 单聊启用</label>",
+    "<label><input id=\"segmentGroup\" type=\"checkbox\"", view.segmentGroup ? " checked" : "", "> 群聊启用</label>",
+    "<label for=\"segmentMaxChars\">单段最大字符数</label><input id=\"segmentMaxChars\" type=\"number\" min=\"50\" max=\"5000\" value=\"", String(view.segmentMaxChars), "\">",
+    "<label for=\"segmentMinChars\">单段最小字符数（尾段不足时并入上一段）</label><input id=\"segmentMinChars\" type=\"number\" min=\"20\" max=\"1000\" value=\"", String(view.segmentMinChars), "\">",
+    "<label for=\"segmentDelimiters\">额外分段标点</label><input id=\"segmentDelimiters\" type=\"text\" maxlength=\"40\" value=\"", escapeHtml(view.segmentDelimiters), "\" placeholder=\"默认按 。！？!?；;… 与换行分段\">",
+    "<label for=\"segmentIntervalMs\">分段发送间隔（毫秒）</label><input id=\"segmentIntervalMs\" type=\"number\" min=\"0\" max=\"10000\" value=\"", String(view.segmentIntervalMs), "\">",
+    "</fieldset>",
     "<label for=\"allowUsers\">用户白名单</label><textarea id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\">", escapeHtml(view.allowUsers.join("\n")), "</textarea>",
     "<label for=\"allowGroups\">群白名单</label><textarea id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\">", escapeHtml(view.allowGroups.join("\n")), "</textarea>",
     "<div class=\"row\" style=\"margin-top:16px\"><button class=\"primary\" id=\"save\" type=\"submit\">保存并重连</button></div>",
@@ -164,6 +185,7 @@ const SCRIPT = [
   "  $('sent').textContent = status.replied;",
   "  $('fail').textContent = status.failed;",
   "  $('events').innerHTML = status.eventsHtml;",
+  "  $('lastDelivery').textContent = status.deliveryText;",
   "  $('updated').textContent = '更新于 ' + stamp();",
   "}",
   "async function refresh() {",
@@ -205,6 +227,13 @@ const SCRIPT = [
   "    groupSession: $('groupSession').value,",
   "    allowActiveMessage: $('allowActiveMessage').checked,",
   "    maxChars: Number($('maxChars').value),",
+  "    segmentEnabled: $('segmentEnabled').checked,",
+  "    segmentDirect: $('segmentDirect').checked,",
+  "    segmentGroup: $('segmentGroup').checked,",
+  "    segmentMaxChars: Number($('segmentMaxChars').value),",
+  "    segmentMinChars: Number($('segmentMinChars').value),",
+  "    segmentDelimiters: $('segmentDelimiters').value,",
+  "    segmentIntervalMs: Number($('segmentIntervalMs').value),",
   "    allowUsers: lines($('allowUsers').value),",
   "    allowGroups: lines($('allowGroups').value)",
   "  };",
@@ -238,7 +267,7 @@ export function registerSettingsPage(ctx: PluginContext, bot: {
 
   ctx.web.api(BASE + "api/status", async (_req: any, res: any) => {
     const status = bot.status();
-    json(res, 200, { ok: true, status: { ...status, label: statusText(status), eventsHtml: eventsTable(status) } });
+    json(res, 200, { ok: true, status: { ...status, label: statusText(status), deliveryText: deliveryText(status.lastDelivery), eventsHtml: eventsTable(status) } });
   });
 
   ctx.web.api(BASE + "api/settings", async (req: any, res: any) => {
@@ -248,7 +277,8 @@ export function registerSettingsPage(ctx: PluginContext, bot: {
       const incoming = { ...body };
       if (!incoming.appSecret) incoming.appSecret = current.appSecret;
       const saved = await bot.update(incoming);
-      json(res, 200, { ok: true, settings: redacted(saved), status: { ...bot.status(), label: statusText(bot.status()), eventsHtml: eventsTable(bot.status()) } });
+      const next = bot.status();
+      json(res, 200, { ok: true, settings: redacted(saved), status: { ...next, label: statusText(next), deliveryText: deliveryText(next.lastDelivery), eventsHtml: eventsTable(next) } });
     } catch (error: any) {
       json(res, 400, { ok: false, error: String(error?.message ?? error) });
     }

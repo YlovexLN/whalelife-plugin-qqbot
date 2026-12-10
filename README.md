@@ -4,7 +4,7 @@
 单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.0.2
+- 版本：0.0.3
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -15,14 +15,14 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 | 平台 | 实测环境 | 结果 |
 | --- | --- | --- |
-| Windows | Node v26.13.1 / win32 x64 | `node --test` 44/44 通过 |
-| Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 44/44 通过 |
+| Windows | Node v26.13.1 / win32 x64 | `node --test` 66/66 通过 |
+| Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 66/66 通过 |
 
 宿主运行时要求 Node 24 及以上（全局 `WebSocket` 自 Node 22 起提供）。
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.0.2.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+1. 在控制台「插件」页安装发行包 `qqbot-0.0.3.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
 2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
 
@@ -45,7 +45,13 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 | `group` | 接收群内 @ 消息 | `true` |
 | `groupSession` | `member` 每位群成员独立会话；`group` 整群共用一个会话 | `member` |
 | `allowActiveMessage` | 被动回复窗口结束后是否改发主动消息 | `false` |
-| `maxChars` | 单条发送的最大字符数，超出按段落切分 | `1800` |
+| `maxChars` | 单条发送的最大字符数（平台硬上限），超出按段落切分 | `1800` |
+| `segmentEnabled` | 把一条完整回复拆成多条消息依次发送；关闭时保持单条 | `false` |
+| `segmentDirect` / `segmentGroup` | 分段在单聊 / 群聊生效 | `true` |
+| `segmentMaxChars` | 单段最大字符数（不超过 `maxChars`） | `300` |
+| `segmentMinChars` | 尾段短于该长度时并入上一段 | `40` |
+| `segmentDelimiters` | 额外分段标点，按字符匹配 | 空 |
+| `segmentIntervalMs` | 相邻两段的发送间隔（毫秒） | `400` |
 | `allowUsers` / `allowGroups` | 白名单，留空表示不限制 | 空 |
 | `reconnectMaxMs` | 重连退避上限 | `60000` |
 | `requestTimeoutMs` | 单次 HTTP 超时 | `15000` |
@@ -54,6 +60,17 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 > **密钥卫生**：`appSecret` 只保存在这个文件里（Docker 部署时在宿主 `data/plugins/qqbot/data/`），控制台页面只显示「已保存」、不回显内容。
 > 不要把该文件提交进仓库、贴进 Issue 或截图；`.gitignore` 已排除 `data/`。怀疑泄漏时到 QQ 开放平台重置 AppSecret，再在设置页填入新值。
+
+## 分段发送
+
+默认关闭（`segmentEnabled: false`），保持原有单条发送行为。开启后模型仍然只提交一次完整回复，插件在发送前切分：
+
+- **自然边界**：默认在 `。！？!?；;…` 与换行后断开；`segmentDelimiters` 可追加标点，按字符匹配，正则元字符只当普通字符。
+- **长度兜底**：单段超过 `segmentMaxChars` 时优先在换行/空格处断开；没有自然边界就按上限硬切，并保证不切开代理对（emoji）。
+- **不丢字**：各段按顺序拼接严格等于原文，不重复、不打乱顺序。
+- **顺序与间隔**：逐段发送，段间等待 `segmentIntervalMs`，每段各占一个 `msg_seq`；宿主取消信号会在段间停止。
+- **被动回复窗口**：分段数超过窗口余量时，未开启 `allowActiveMessage` 会在发送第一条前报错；开启后整批改发主动消息。
+- **回执与失败**：每段记录段号、字符数、`msg_id`/`msg_seq` 与结果。平台明确拒绝记「未送达/部分送达」，网络中断或超时记「结果未知」；失败后不自动重试整条回复，避免重复投递。设置页「上次发送」显示最近一次结果。
 
 ## 会话与 peer
 
@@ -85,6 +102,7 @@ ctx.get("qqbot").status();
 
 1. **被动回复窗口**：用户消息事件 60 分钟内有效；单聊每条消息最多回 4 次、群 5 次（机器人为群主/管理员时平台放宽到 50 次，本插件取保守值）。
    本插件按 `msg_seq` 递增回复，同一条消息不会重复发送。窗口结束后默认报错，开启 `allowActiveMessage` 才改发主动消息。
+   开启分段发送后，每一段各占一次窗口额度。
 2. **主动消息频控**：单聊 10qps/20qpm（未认证 5qps/30qpm），每用户每天 1000 条；群 60qpm（未认证 30qpm），每群每天 1000 条。
    用户也可以在自己的 QQ 里关闭「允许主动发送」，关闭后主动消息一律失败。
 3. **入站图片**：只接受 PNG/JPEG/WebP，单张 ≤4 MiB、单轮 ≤16 张（与主干渠道契约一致）；GIF、语音转写不做。
@@ -109,7 +127,7 @@ ctx.get("qqbot").status();
 ## 开发与测试
 
 ```bash
-node --test --test-concurrency=1 tests/*.test.ts   # 44 个用例，全部使用假 fetch / 假 WebSocket，不联网
+node --test --test-concurrency=1 tests/*.test.ts   # 66 个用例，全部使用假 fetch / 假 WebSocket / 假平台，不联网
 ```
 
 代码结构：
@@ -117,6 +135,7 @@ node --test --test-concurrency=1 tests/*.test.ts   # 44 个用例，全部使用
 ```
 index.ts          插件入口：读配置、装配、注册渠道/页面/工具/服务
 src/config.ts     配置模型与校验
+src/segment.ts    纯函数分段：自然边界、长度兜底、不丢字
 src/auth.ts       access_token 缓存、提前刷新、并发单飞
 src/api.ts        网关地址、发消息、富媒体上传
 src/gateway.ts    WebSocket 状态机：Hello/Identify/心跳/Resume/重连

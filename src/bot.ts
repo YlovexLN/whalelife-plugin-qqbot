@@ -6,7 +6,7 @@ import { TokenSource } from "./auth.ts";
 import { Api } from "./api.ts";
 import { Gateway, type GatewayStatus, type SocketFactory } from "./gateway.ts";
 import { Inbound } from "./inbound.ts";
-import { Outbound, directPeer, groupPeer, type OutgoingMessage } from "./outbound.ts";
+import { Outbound, directPeer, groupPeer, type DeliveryReport, type OutgoingMessage } from "./outbound.ts";
 import { intentsFor } from "./events.ts";
 import { credentials, sanitize, type Settings } from "./config.ts";
 import type { ChannelImage } from "./types.ts";
@@ -70,6 +70,8 @@ export type BotStatus = {
   replied: number;
   failed: number;
   lastError: string;
+  /** 最近一次发送的逐段回执；没有发送过时为 null。 */
+  lastDelivery: DeliveryReport | null;
   events: BotEvent[];
 };
 
@@ -214,9 +216,8 @@ export class Bot {
 
   /** 渠道适配器的发送入口：文本按段落切分，图片走富媒体上传。 */
   async send(message: OutgoingMessage, options?: { signal?: AbortSignal }): Promise<void> {
-    void options;
     try {
-      await this.#outbound.send(message);
+      await this.#outbound.send(message, options);
       this.#replied += 1;
     } catch (error: any) {
       this.#failed += 1;
@@ -246,6 +247,7 @@ export class Bot {
       replied: this.#replied,
       failed: this.#failed,
       lastError: this.#lastError,
+      lastDelivery: this.#outbound.lastDelivery(),
       events: [...this.#events],
     };
   }
