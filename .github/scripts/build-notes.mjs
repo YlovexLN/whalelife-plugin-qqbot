@@ -15,5 +15,12 @@ const lines = [
   "- SHA-256：" + b + (e.PKG_SHA || "") + b,
   "- 插件版本：" + b + (e.PLUGIN_VERSION || "") + b,
   "- 打包器：" + b + "iinukami/whalelife@" + (e.WHALELIFE_REF || "") + b,
+  "",
+  "## 兼容性",
+  "",
+  "- 插件 ID：" + b + (e.PLUGIN_ID || "qqbot") + b,
+  "- 适用 WhaleLife：" + b + "apiVersion 1.x" + b + "（本包使用主仓 " + b + (e.WHALELIFE_REF || "") + b + " 打包）",
+  "- 系统 / 架构：" + b + "any" + b + " / " + b + "any" + b + "（纯 Node 内置能力，无原生依赖）",
+  "- 必需插件：无（只依赖宿主 " + b + "web" + b + "、" + b + "channels" + b + " 服务）",
 ];
 console.log(lines.join("\n"));
