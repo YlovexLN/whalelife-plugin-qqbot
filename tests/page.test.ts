@@ -104,6 +104,9 @@ test("保存后轮询到已连接，不再停在「正在重连」（页面脚�
   assert.equal(nodes.saveResult.textContent, "已保存，已连接。", "重连完成后不应继续显示「正在重连」");
   assert.equal(nodes.appSecret.value, "", "保存成功后应清空密码框");
   assert.match(nodes.updated.textContent, /^更新于 /, "页面应显示最后更新时间，刷新才有可见反馈");
+  await nodes.refresh.onclick();
+  assert.equal(nodes.refreshResult.className, "ok", "点刷新后应有绿色提示");
+  assert.match(nodes.refreshResult.textContent, /^状态已刷新：已连接 · 收到 2 条/);
 });
 
 test("保存后连接失败会说明原因，而不是一直显示正在重连", async () => {
