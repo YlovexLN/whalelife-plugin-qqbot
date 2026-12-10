@@ -93,19 +93,7 @@ jobs:
           PLUGIN_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          {
-            echo "## 安装包"
-            echo
-            echo "- 文件：\`$PKG_NAME"
-            echo "- 大小：$PKG_SIZE 字节"
-            echo "- SHA-256：\`$PKG_SHA"
-            echo "- 插件版本：\`$PLUGIN_VERSION"
-            echo "- 打包器：\`iinukami/whalelife@$WHALELIFE_REF"
-            echo
-            echo "## 本版提交"
-            echo
-            git log -1 --format='%h %s'
-          } > "$RUNNER_TEMP/notes.md"
+          node .github/scripts/build-notes.mjs > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
 
       - name: 发布
