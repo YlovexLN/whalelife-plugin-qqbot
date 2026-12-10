@@ -81,3 +81,43 @@ test("保存接口在 AppSecret 留空时保留原值", async () => {
   assert.equal(h.settings.appId, "APP999");
   assert.equal(h.settings.direct, false);
 });
+
+test("保存后轮询到已连接，不再停在「正在重连」（页面脚本行为）", async () => {
+  const h = harness();
+  const res = response();
+  h.pages[0].handler({}, res);
+  const script = res.state.body.match(/<script>([\s\S]*)<\/script>/)![1];
+  const el = (id: string) => ({ id, textContent: "", innerHTML: "", className: "", value: "", checked: false, disabled: false, onclick: null, onsubmit: null });
+  const nodes: Record<string, any> = {};
+  const document = { getElementById: (id: string) => (nodes[id] ??= el(id)) };
+  const connecting = { gateway: "connecting", detail: "", received: 2, replied: 2, failed: 0, intents: 33554432, events: [], label: "连接中", eventsHtml: "<p></p>" };
+  const online = { ...connecting, gateway: "online", label: "已连接" };
+  const fetch = async (path: string) => ({
+    json: async () => path.endsWith("/api/settings")
+      ? { ok: true, status: connecting }
+      : { ok: true, status: online },
+  });
+  // 轮询用 setTimeout 间隔，测试里同步执行，避免真的等待。
+  new Function("document", "fetch", "setInterval", "setTimeout", script)(document, fetch, () => 0, (fn: () => void) => { fn(); return 0; });
+  await nodes.form.onsubmit({ preventDefault() {} });
+  assert.equal(nodes.gw.textContent, "已连接", "轮询后状态应更新为已连接");
+  assert.equal(nodes.saveResult.textContent, "已保存，已连接。", "重连完成后不应继续显示「正在重连」");
+  assert.equal(nodes.appSecret.value, "", "保存成功后应清空密码框");
+  assert.match(nodes.updated.textContent, /^更新于 /, "页面应显示最后更新时间，刷新才有可见反馈");
+});
+
+test("保存后连接失败会说明原因，而不是一直显示正在重连", async () => {
+  const h = harness();
+  const res = response();
+  h.pages[0].handler({}, res);
+  const script = res.state.body.match(/<script>([\s\S]*)<\/script>/)![1];
+  const el = (id: string) => ({ id, textContent: "", innerHTML: "", className: "", value: "", checked: false, disabled: false, onclick: null, onsubmit: null });
+  const nodes: Record<string, any> = {};
+  const document = { getElementById: (id: string) => (nodes[id] ??= el(id)) };
+  const failed = { gateway: "error", detail: "凭证无效", received: 0, replied: 0, failed: 0, intents: 0, events: [], label: "错误", eventsHtml: "<p></p>", lastError: "凭证无效" };
+  const fetch = async () => ({ json: async () => ({ ok: true, status: failed }) });
+  new Function("document", "fetch", "setInterval", "setTimeout", script)(document, fetch, () => 0, (fn: () => void) => { fn(); return 0; });
+  await nodes.form.onsubmit({ preventDefault() {} });
+  assert.equal(nodes.saveResult.className, "bad");
+  assert.match(nodes.saveResult.textContent, /连接失败：凭证无效/);
+});
