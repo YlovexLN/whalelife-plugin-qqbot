@@ -1,0 +1,131 @@
+# WhaleLife 插件：QQ 官方机器人
+
+把 [WhaleLife](https://github.com/iinukami/whalelife) 接入 QQ 开放平台官方机器人（Bot API v2）：
+单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
+
+- 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
+- 版本：0.1.0
+- 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
+- 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
+
+## 平台支持
+
+纯 Node 内置能力实现（全局 `fetch` 与 `WebSocket`），**没有原生模块、没有运行时依赖、没有构建步骤**，
+TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上行为一致。
+
+| 平台 | 实测环境 | 结果 |
+| --- | --- | --- |
+| Windows | Node v26.13.1 / win32 x64 | `node --test` 44/44 通过 |
+| Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 44/44 通过 |
+
+宿主运行时要求 Node 24 及以上（全局 `WebSocket` 自 Node 22 起提供）。
+
+## 安装
+
+1. 在控制台「插件」页安装发行包 `qqbot-0.1.0.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
+3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
+
+## 在 QQ 开放平台的准备
+
+1. 到 [QQ 开放平台](https://q.qq.com/) 创建机器人，取得 **AppID** 与 **AppSecret**（Token 鉴权已废弃，本插件只用 Access Token）。
+2. 在机器人后台申请 **群/C2C 消息事件**权限。`GROUP_AND_C2C_EVENT` 属于特殊 intents，
+   **没有权限时网关会以 4013/4014 直接断开**，这不是插件故障。
+3. 未上线前只能连沙箱环境；上线后才对真实用户可见。
+4. 单聊要求用户先添加机器人为好友（会收到 `FRIEND_ADD` 事件）。
+
+## 配置项
+
+| 字段 | 说明 | 默认 |
+| --- | --- | --- |
+| `appId` / `appSecret` | 开放平台凭证；AppSecret 只写不回显 | 空 |
+| `enabled` | 关闭后不连接网关，页面与工具仍可用 | `true` |
+| `permission` | 回传给主干的权限档位 `off` / `ask` / `full` | `full` |
+| `direct` | 接收单聊消息 | `true` |
+| `group` | 接收群内 @ 消息 | `true` |
+| `groupSession` | `member` 每位群成员独立会话；`group` 整群共用一个会话 | `member` |
+| `allowActiveMessage` | 被动回复窗口结束后是否改发主动消息 | `false` |
+| `maxChars` | 单条发送的最大字符数，超出按段落切分 | `1800` |
+| `allowUsers` / `allowGroups` | 白名单，留空表示不限制 | 空 |
+| `reconnectMaxMs` | 重连退避上限 | `60000` |
+| `requestTimeoutMs` | 单次 HTTP 超时 | `15000` |
+
+配置写在插件数据目录的 `data/config.json`，删除该文件即恢复默认。
+
+## 会话与 peer
+
+| 场景 | peer |
+| --- | --- |
+| 单聊 | `c2c:<user_openid>` |
+| 群聊（`groupSession=member`） | `group:<group_openid>:<member_openid>` |
+| 群聊（`groupSession=group`） | `group:<group_openid>` |
+
+发送人用 `user_openid` / `member_openid`；展示用 `senderProfile`（昵称 + 群昵称）。
+
+## 工具
+
+- `qqbot_send({peer, text})`：向指定会话发文本（需 `permission` 允许）。
+- `qqbot_send_image({peer, url})`：按 URL 上传并发送富媒体（图片/视频/语音/文件按扩展名推断 `file_type`）。
+- `qqbot_status()`：网关状态、intents、收发计数与最近事件。
+
+## 对外服务
+
+插件提供 `qqbot` 服务（`apiVersion: "1.0.0"`）：
+
+```ts
+ctx.get("qqbot").sendText(peer, text);
+ctx.get("qqbot").sendImage(peer, url);
+ctx.get("qqbot").status();
+```
+
+## 能力与限制（务必阅读）
+
+1. **被动回复窗口**：用户消息事件 60 分钟内有效；单聊每条消息最多回 4 次、群 5 次（机器人为群主/管理员时平台放宽到 50 次，本插件取保守值）。
+   本插件按 `msg_seq` 递增回复，同一条消息不会重复发送。窗口结束后默认报错，开启 `allowActiveMessage` 才改发主动消息。
+2. **主动消息频控**：单聊 10qps/20qpm（未认证 5qps/30qpm），每用户每天 1000 条；群 60qpm（未认证 30qpm），每群每天 1000 条。
+   用户也可以在自己的 QQ 里关闭「允许主动发送」，关闭后主动消息一律失败。
+3. **入站图片**：只接受 PNG/JPEG/WebP，单张 ≤4 MiB、单轮 ≤16 张（与主干渠道契约一致）；GIF、语音转写不做。
+4. **出站富媒体**：只支持公网可访问 URL 的整文件上传；本地文件的分片上传未实现。
+5. **不覆盖频道（guild）**：频道子频道消息、频道私信、Markdown/键盘/按钮卡片不在本期范围。
+6. **无法读取好友/群成员列表**，也不能主动加好友；这与 OneBot 版 `qq` 插件能力不同，两者不能同时接同一个 QQ 号。
+7. 每个机器人建议只在本插件里建立一条网关连接（`shard: [0,1]`，不分片）。
+
+## 故障排查
+
+| 现象 | 原因 |
+| --- | --- |
+| 设置页显示「没有订阅该事件的权限（4014）」 | 开放平台未申请群/C2C 消息权限 |
+| 「机器人已下架，只能连接沙箱环境（4914）」 | 机器人被下架，只能连沙箱 |
+| 「机器人已封禁（4915）」 | 机器人被封禁，需申诉解封 |
+| 获取 access_token 报 `100016` | AppID 与 AppSecret 不匹配 |
+| 获取 access_token 报 `100007` | AppID 无效或机器人状态异常 |
+| 发送报 `msg_id 过期` 之类 | 超过 60 分钟被动回复窗口，或次数用尽 |
+
+日志里的事件与错误都会带上可读原因；网关不可重试的错误会停止重连并在设置页说明。
+
+## 开发与测试
+
+```bash
+node --test --test-concurrency=1 tests/*.test.ts   # 44 个用例，全部使用假 fetch / 假 WebSocket，不联网
+```
+
+代码结构：
+
+```
+index.ts          插件入口：读配置、装配、注册渠道/页面/工具/服务
+src/config.ts     配置模型与校验
+src/auth.ts       access_token 缓存、提前刷新、并发单飞
+src/api.ts        网关地址、发消息、富媒体上传
+src/gateway.ts    WebSocket 状态机：Hello/Identify/心跳/Resume/重连
+src/events.ts     事件归一化、intents、去重
+src/inbound.ts    入站：白名单、图片校验、交给主干
+src/outbound.ts   出站：peer 路由、分段、msg_seq、窗口
+src/page.ts       控制台设置页与接口
+src/tools.ts      模型工具
+```
+
+## 许可
+
+Copyright (c) 2026 iinukami and contributors.
+AGPL-3.0-only；文件声明指向 LICENSE-ADDITIONAL 的材料另适用其中的第 7 条附加条款。
+详见 [NOTICE.md](NOTICE.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
