@@ -4,7 +4,7 @@
 单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.1.0
+- 版本：0.0.1
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -22,7 +22,7 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.1.0.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+1. 在控制台「插件」页安装发行包 `qqbot-0.0.1.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
 2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
 
