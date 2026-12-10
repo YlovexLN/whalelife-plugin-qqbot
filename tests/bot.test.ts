@@ -6,11 +6,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Bot } from "../src/bot.ts";
 import { sanitize } from "../src/config.ts";
+import { DeliveryLedgers } from "../src/delivery-ledger.ts";
 import { FakeSocket, fakeTimers, flush, jsonFetch } from "./helpers.ts";
 
 const logger = { info() {}, warn() {}, error() {} };
 
-function harness(raw: Record<string, unknown> = {}) {
+function harness(raw: Record<string, unknown> = {}, options: { failFromCall?: number } = {}) {
   const adapters: any[] = [];
   const handles: any[] = [];
   const saved: any[] = [];
@@ -25,11 +26,19 @@ function harness(raw: Record<string, unknown> = {}) {
       return handle;
     },
   };
+  let sends = 0;
   const { fetch, calls } = jsonFetch((url) => {
     if (url.endsWith("/app/getAppAccessToken")) return { body: { access_token: "T", expires_in: "7200" } };
     if (url.includes("/gateway/bot")) return { body: { url: "wss://example/ws", shards: 1 } };
-    return { body: { id: "MSG", timestamp: "now" } };
+    sends += 1;
+    if (options.failFromCall && sends >= options.failFromCall) return { status: 400, body: { code: 100, message: "平台拒绝" } };
+    return { body: { id: "MSG" + sends, timestamp: "now" } };
   });
+  const files = new Map<string, unknown>();
+  const ledger = new DeliveryLedgers({
+    read: async <T,>(name: string) => (files.get(name) ?? {}) as T,
+    save: async <T,>(name: string, value: T) => { files.set(name, value); },
+  }, () => 100);
   const bot = new Bot({
     settings: sanitize({ appId: "APP1", appSecret: "SECRET", ...raw }),
     save: async (next) => { saved.push(next); },
@@ -39,8 +48,9 @@ function harness(raw: Record<string, unknown> = {}) {
     makeSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
     timers: clock.timers,
     now: clock.now,
+    ledger,
   });
-  return { bot, adapters, handles, saved, calls, sockets, clock };
+  return { bot, adapters, handles, saved, calls, sockets, clock, ledger, files };
 }
 
 test("启动时按 AppID 注册渠道并声明跟随当前人格", async () => {
@@ -96,4 +106,34 @@ test("stop 之后释放渠道并停止网关", async () => {
   await flush();
   assert.equal(h.handles[0].disposed, true);
   assert.equal(h.bot.status().gateway, "stopped");
+});
+
+test("工具发送用 segment:false 时保持单条消息", async () => {
+  const h = harness({ segmentEnabled: true, segmentMaxChars: 2 });
+  await h.bot.start();
+  await flush();
+  await h.bot.sendText("c2c:U1", "甲。乙。丙。", { segment: false });
+  const posts = h.calls.filter((call) => call.url.includes("/v2/users/U1/messages"));
+  assert.equal(posts.length, 1);
+  assert.equal(JSON.parse(posts[0].init.body).content, "甲。乙。丙。");
+});
+
+test("分段失败后未完成的投递可被列出，重新进入时只补发未完成段", async () => {
+  // segmentMaxChars 的下限是 50，用 60 个字凑出两段。
+  const text = "甲。".repeat(30);
+  const h = harness({ segmentEnabled: true, segmentMaxChars: 50, segmentIntervalMs: 0 }, { failFromCall: 2 });
+  await h.bot.start();
+  await flush();
+  await assert.rejects(() => h.bot.send({ peer: "c2c:U1", text, deliveryId: "D1" }), (error: any) => error.status === "partial");
+  const pending = await h.bot.pendingDeliveries();
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].deliveryId, "D1");
+  assert.equal(pending[0].texts.length, 2);
+
+  const h2 = harness({ segmentEnabled: true, segmentMaxChars: 50, segmentIntervalMs: 0 });
+  await h2.bot.start();
+  await flush();
+  await h2.bot.send({ peer: "c2c:U1", text, deliveryId: "D1" });
+  assert.equal(h2.bot.status().lastDelivery!.status, "sent");
+  assert.equal((await h2.bot.pendingDeliveries()).length, 0);
 });

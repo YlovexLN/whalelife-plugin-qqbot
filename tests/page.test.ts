@@ -35,22 +35,22 @@ function response() {
   };
 }
 
-test("设置页注册为 settings 入口且不泄露 AppSecret", () => {
+test("设置页注册为 settings 入口且不泄露 AppSecret", async () => {
   const h = harness();
   assert.equal(h.pages[0].entry.settings, true);
   assert.equal(h.pages[0].entry.title, "QQ 官方机器人");
   const res = response();
-  h.pages[0].handler({}, res);
+  await h.pages[0].handler({}, res);
   assert.equal(res.state.status, 200);
   assert.match(res.state.body, /APP123/);
   assert.equal(res.state.body.includes("SECRET-VALUE"), false);
   assert.match(res.state.body, /已保存（留空则保持不变）/);
 });
 
-test("设置页内联脚本能被浏览器解析（字符串里的换行必须转义）", () => {
+test("设置页内联脚本能被浏览器解析（字符串里的换行必须转义）", async () => {
   const h = harness();
   const res = response();
-  h.pages[0].handler({}, res);
+  await h.pages[0].handler({}, res);
   const script = res.state.body.match(/<script>([\s\S]*)<\/script>/);
   assert.ok(script, "设置页应包含内联脚本");
   // 脚本里出现未转义的换行会直接让整段 <script> 语法错误，页面所有按钮随之失效。
@@ -85,7 +85,7 @@ test("保存接口在 AppSecret 留空时保留原值", async () => {
 test("保存后轮询到已连接，不再停在「正在重连」（页面脚本行为）", async () => {
   const h = harness();
   const res = response();
-  h.pages[0].handler({}, res);
+  await h.pages[0].handler({}, res);
   const script = res.state.body.match(/<script>([\s\S]*)<\/script>/)![1];
   const el = (id: string) => ({ id, textContent: "", innerHTML: "", className: "", value: "", checked: false, disabled: false, onclick: null, onsubmit: null });
   const nodes: Record<string, any> = {};
@@ -123,7 +123,7 @@ test("保存后轮询到已连接，不再停在「正在重连」（页面脚�
 test("保存后连接失败会说明原因，而不是一直显示正在重连", async () => {
   const h = harness();
   const res = response();
-  h.pages[0].handler({}, res);
+  await h.pages[0].handler({}, res);
   const script = res.state.body.match(/<script>([\s\S]*)<\/script>/)![1];
   const el = (id: string) => ({ id, textContent: "", innerHTML: "", className: "", value: "", checked: false, disabled: false, onclick: null, onsubmit: null });
   const nodes: Record<string, any> = {};
@@ -136,10 +136,10 @@ test("保存后连接失败会说明原因，而不是一直显示正在重连",
   assert.match(nodes.saveResult.textContent, /连接失败：凭证无效/);
 });
 
-test("设置页包含分段配置与上次发送回执", () => {
+test("设置页包含分段配置与上次发送回执", async () => {
   const h = harness();
   const res = response();
-  h.pages[0].handler({}, res);
+  await h.pages[0].handler({}, res);
   assert.match(res.state.body, /id="segmentEnabled"/);
   assert.match(res.state.body, /id="segmentDirect"/);
   assert.match(res.state.body, /id="segmentGroup"/);
@@ -147,10 +147,12 @@ test("设置页包含分段配置与上次发送回执", () => {
   assert.match(res.state.body, /id="segmentMinChars"/);
   assert.match(res.state.body, /id="segmentDelimiters"/);
   assert.match(res.state.body, /id="segmentIntervalMs"/);
+  assert.match(res.state.body, /id="segmentMaxParts"/);
+  assert.match(res.state.body, /最多分段数/);
   assert.match(res.state.body, /还没有发送记录/);
 });
 
-test("旧配置缺少分段字段时设置页仍能渲染（不抛错、不拖垮插件）", () => {
+test("旧配置缺少分段字段时设置页仍能渲染（不抛错、不拖垮插件）", async () => {
   const pages: any[] = [];
   const apis: any[] = [];
   const ctx: any = { web: { page(p: string, h: any, e: any) { pages.push({ p, h, e }); return () => {}; }, api(p: string, h: any) { apis.push({ p, h }); return () => {}; } } };
@@ -158,9 +160,35 @@ test("旧配置缺少分段字段时设置页仍能渲染（不抛错、不拖�
   const legacy: any = { appId: "APP1", appSecret: "S", permission: "full", direct: true, group: true, groupSession: "member", allowActiveMessage: false, maxChars: 1800, allowUsers: [], allowGroups: [] };
   registerSettingsPage(ctx, { settings: legacy, status: () => ({ gateway: "idle", detail: "", received: 0, replied: 0, failed: 0, intents: 0, events: [], lastDelivery: null }), update: async (n: unknown) => ({ ...legacy, ...(n as any) }) });
   const res = response();
-  assert.doesNotThrow(() => pages[0].h({}, res));
+  assert.doesNotThrow(() => { void pages[0].h({}, res); });
+  await pages[0].h({}, res);
   assert.equal(res.state.status, 200);
   assert.match(res.state.body, /id="segmentEnabled"/);
   assert.match(res.state.body, /id="segmentDelimiters" type="text"/);
   assert.match(res.state.body, /maxlength="40" value=""/);
+});
+
+test("有未完成投递时设置页给出提示，空时不留噪音", async () => {
+  const pages: any[] = [];
+  const apis: any[] = [];
+  const ctx: any = { web: { page(p: string, h: any, e: any) { pages.push({ p, h }); return () => {}; }, api(p: string, h: any) { apis.push({ p, h }); return () => {}; } } };
+  const bot: any = {
+    settings: { ...DEFAULTS, appId: "A", appSecret: "S" },
+    status: () => ({ gateway: "online", detail: "", received: 0, replied: 0, failed: 0, intents: 0, events: [], lastDelivery: null }),
+    update: async (next: unknown) => next as any,
+    pendingDeliveries: async () => [{ deliveryId: "D1" }, { deliveryId: "D2" }],
+  };
+  registerSettingsPage(ctx, bot);
+  const res = response();
+  await pages[0].h({}, res);
+  assert.match(res.state.body, /未完成投递 2 条/);
+  const status = apis.find((item) => item.p.endsWith("/api/status"))!.h;
+  const sres = response();
+  await status({}, sres);
+  assert.match(JSON.parse(sres.state.body).status.pendingText, /未完成投递 2 条/);
+
+  bot.pendingDeliveries = async () => [];
+  const res2 = response();
+  await pages[0].h({}, res2);
+  assert.equal(/未完成投递/.test(res2.state.body), false);
 });

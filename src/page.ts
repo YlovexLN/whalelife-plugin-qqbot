@@ -91,6 +91,10 @@ function deliveryText(report: any): string {
     (labels[report.status] ?? String(report.status)) + (report.segmented ? "（分段）" : "");
 }
 
+function pendingText(count: number): string {
+  return count > 0 ? "未完成投递 " + count + " 条（存在未发送或结果未知的段，不会自动续发）。" : "";
+}
+
 function eventsTable(status: any): string {
   if (!status.events.length) return "<p class=\"muted\">还没有收到事件。</p>";
   const rows = status.events.slice().reverse().map((event: any) =>
@@ -135,7 +139,8 @@ function html(settings: Settings, status: any): string {
     "<div class=\"row\"><button id=\"refresh\">刷新状态</button><button id=\"test\">测试连接</button>",
     "<span class=\"muted\" id=\"updated\"></span></div>",
     "<p class=\"hint\" id=\"actionResult\"></p>",
-    "<p class=\"hint\" id=\"lastDelivery\">", escapeHtml(deliveryText(status.lastDelivery)), "</p></section>",
+    "<p class=\"hint\" id=\"lastDelivery\">", escapeHtml(deliveryText(status.lastDelivery)), "</p>",
+    "<p class=\"hint\" id=\"pending\">", escapeHtml(pendingText(Number(status.pendingCount ?? 0))), "</p></section>",
     "<form id=\"form\" class=\"card\">",
     "<label for=\"appId\">AppID</label><input id=\"appId\" type=\"text\" value=\"", escapeHtml(view.appId), "\" placeholder=\"机器人 AppID\">",
     "<label for=\"appSecret\">AppSecret</label><input id=\"appSecret\" type=\"password\" value=\"\" placeholder=\"", escapeHtml(secretHint), "\">",
@@ -160,6 +165,8 @@ function html(settings: Settings, status: any): string {
     "<label for=\"segmentMinChars\">单段最小字符数（尾段不足时并入上一段）</label><input id=\"segmentMinChars\" type=\"number\" min=\"20\" max=\"1000\" value=\"", String(view.segmentMinChars), "\">",
     "<label for=\"segmentDelimiters\">额外分段标点</label><input id=\"segmentDelimiters\" type=\"text\" maxlength=\"40\" value=\"", escapeHtml(view.segmentDelimiters), "\" placeholder=\"默认按 。！？!?；;… 与换行分段\">",
     "<label for=\"segmentIntervalMs\">分段发送间隔（毫秒）</label><input id=\"segmentIntervalMs\" type=\"number\" min=\"0\" max=\"10000\" value=\"", String(view.segmentIntervalMs), "\">",
+    "<label for=\"segmentMaxParts\">最多分段数</label><input id=\"segmentMaxParts\" type=\"number\" min=\"1\" max=\"64\" value=\"", String(view.segmentMaxParts), "\">",
+    "<p class=\"hint\">超过最多分段数时整条回复都不发送，避免刷屏或越过平台限制。</p>",
     "</fieldset>",
     "<label for=\"allowUsers\">用户白名单</label><textarea id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\">", escapeHtml((view.allowUsers ?? []).join("\n")), "</textarea>",
     "<label for=\"allowGroups\">群白名单</label><textarea id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\">", escapeHtml((view.allowGroups ?? []).join("\n")), "</textarea>",
@@ -192,6 +199,7 @@ const SCRIPT = [
   "  $('fail').textContent = status.failed;",
   "  $('events').innerHTML = status.eventsHtml;",
   "  $('lastDelivery').textContent = status.deliveryText;",
+  "  $('pending').textContent = status.pendingText;",
   "  $('updated').textContent = '更新于 ' + stamp();",
   "}",
   "async function refresh() {",
@@ -239,6 +247,7 @@ const SCRIPT = [
   "    segmentMinChars: Number($('segmentMinChars').value),",
   "    segmentDelimiters: $('segmentDelimiters').value,",
   "    segmentIntervalMs: Number($('segmentIntervalMs').value),",
+  "    segmentMaxParts: Number($('segmentMaxParts').value),",
   "    allowUsers: lines($('allowUsers').value),",
   "    allowGroups: lines($('allowGroups').value)",
   "  };",
@@ -264,15 +273,25 @@ export function registerSettingsPage(ctx: PluginContext, bot: {
   settings: Settings;
   status(): any;
   update(next: unknown): Promise<Settings>;
+  pendingDeliveries?(): Promise<unknown[]>;
 }): void {
-  ctx.web.page(BASE + "settings", (_req: any, res: any) => {
+  const pendingCount = async (): Promise<number> => {
+    try { return (await bot.pendingDeliveries?.() ?? []).length; }
+    catch { return 0; }
+  };
+
+  ctx.web.page(BASE + "settings", async (_req: any, res: any) => {
+    const status = { ...bot.status(), pendingCount: await pendingCount() };
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    res.end(html(bot.settings, bot.status()));
+    res.end(html(bot.settings, status));
   }, { title: "QQ 官方机器人", settings: true, navigation: true });
 
   ctx.web.api(BASE + "api/status", async (_req: any, res: any) => {
     const status = bot.status();
-    json(res, 200, { ok: true, status: { ...status, label: statusText(status), deliveryText: deliveryText(status.lastDelivery), eventsHtml: eventsTable(status) } });
+    json(res, 200, { ok: true, status: {
+      ...status, label: statusText(status), deliveryText: deliveryText(status.lastDelivery),
+      pendingText: pendingText(await pendingCount()), eventsHtml: eventsTable(status),
+    } });
   });
 
   ctx.web.api(BASE + "api/settings", async (req: any, res: any) => {

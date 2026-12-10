@@ -6,6 +6,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Outbound, parsePeer, splitText } from "../src/outbound.ts";
 import { ApiError } from "../src/api.ts";
+import { DeliveryLedgers, countsOf } from "../src/delivery-ledger.ts";
 import { DEFAULTS, type Settings } from "../src/config.ts";
 
 function harness(overrides: Partial<Settings> = {}) {
@@ -118,11 +119,12 @@ function segHarness(options: {
     segmentEnabled: true, segmentMaxChars: 6, segmentMinChars: 1, segmentIntervalMs: 50,
     ...options.settings,
   };
+  const control = { failAt: options.failAt ?? 0 };
   const send = async (kind: "direct" | "group", id: string, body: any, signal?: AbortSignal) => {
     calls.push({ kind, id, body, signal });
     options.onCall?.(calls.length);
-    if (options.failAt === calls.length) throw options.failure ?? new Error("boom");
-    return {};
+    if (control.failAt === calls.length) throw options.failure ?? new Error("boom");
+    return { id: "MID" + calls.length };
   };
   const api = {
     sendDirectMessage: (id: string, body: any, signal?: AbortSignal) => send("direct", id, body, signal),
@@ -130,13 +132,19 @@ function segHarness(options: {
     uploadDirectFile: async () => "FILE_INFO",
     uploadGroupFile: async () => "FILE_INFO",
   };
+  const files = new Map<string, unknown>();
+  const ledgers = new DeliveryLedgers({
+    read: async <T,>(name: string) => (files.get(name) ?? {}) as T,
+    save: async <T,>(name: string, value: T) => { files.set(name, value); },
+  }, () => 100);
   const outbound = new Outbound({
     api: api as any,
     settings: () => settings,
     now: () => 0,
+    ledger: ledgers,
     ...(options.defaultWait ? {} : { wait: async (ms: number) => { waits.push(ms); } }),
   });
-  return { outbound, calls, waits, settings };
+  return { outbound, calls, waits, settings, files, ledgers, control };
 }
 
 test("开启分段后按自然边界逐条发送，并保留配置的间隔", async () => {
@@ -244,9 +252,117 @@ test("分段数超过被动回复余量时，在发送第一条前失败", async
   assert.equal(h.calls.length, before);
 });
 
-test("空文本与纯空白不触发发送", async () => {
+test("空文本与纯空白不触发发送，但留下 skipped 回执", async () => {
   const h = segHarness();
   await h.outbound.send({ peer: "c2c:U1", text: "   \n " });
   assert.equal(h.calls.length, 0);
-  assert.equal(h.outbound.lastDelivery(), null);
+  assert.equal(h.outbound.lastDelivery()!.status, "skipped");
+  assert.equal(h.outbound.lastDelivery()!.total, 0);
+});
+
+/* ---------------- 失败分类 ---------------- */
+
+test("5xx 与超时记结果未知，只有平台明确拒绝才算未发送", async () => {
+  const cases: Array<{ error: unknown; expect: string }> = [
+    { error: new ApiError("网关错误", 502), expect: "unknown" },
+    { error: new ApiError("请求超时", 408), expect: "unknown" },
+    { error: Object.assign(new Error("timeout"), { name: "TimeoutError" }), expect: "unknown" },
+    { error: new TypeError("fetch failed"), expect: "unknown" },
+    { error: new ApiError("内容不合规", 400, 200), expect: "failed" },
+    { error: new ApiError("业务拒绝", 200, 100), expect: "failed" },
+    { error: new ApiError("限流", 429), expect: "failed" },
+  ];
+  for (const item of cases) {
+    const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 1, failure: item.error });
+    h.outbound.noteIncoming("c2c:U1", "MF");
+    let caught: any;
+    try { await h.outbound.send({ peer: "c2c:U1", text: "甲。乙。", replyTo: "MF" }); }
+    catch (error) { caught = error; }
+    assert.equal(caught?.status, item.expect, String((item.error as any)?.message));
+  }
+});
+
+/* ---------------- 分段上限 ---------------- */
+
+test("分段数超过上限时整条都不发送", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2, segmentMaxParts: 2 } });
+  await assert.rejects(
+    () => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。" }),
+    /超过上限 2 条/,
+  );
+  assert.equal(h.calls.length, 0);
+});
+
+test("默认上限是 8 段", () => {
+  assert.equal(DEFAULTS.segmentMaxParts, 8);
+});
+
+test("工具类发送用 segment:false 时不走分段", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 } });
+  await h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。" }, { segment: false });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].body.content, "甲。乙。丙。");
+});
+
+/* ---------------- 账本：幂等与续发 ---------------- */
+
+test("同一 deliveryId 重入时只补发未发送的段", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 2, failure: new ApiError("拒绝", 400) });
+  h.outbound.noteIncoming("c2c:U1", "M20");
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。丁。", replyTo: "M20", deliveryId: "D1" }));
+  assert.equal(h.calls.length, 2);
+  const ledger = await h.ledgers.load("D1");
+  assert.ok(ledger);
+  assert.deepEqual(countsOf(ledger!), { total: 4, sent: 1, notSent: 3, unknown: 0 });
+
+  h.control.failAt = 0;
+  await h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。丁。", replyTo: "M20", deliveryId: "D1" });
+  assert.deepEqual(h.calls.slice(2).map((call) => call.body.content), ["乙。", "丙。", "丁。"]);
+});
+
+test("账本显示全部送达时不再重发", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 } });
+  h.outbound.noteIncoming("c2c:U1", "M21");
+  await h.outbound.send({ peer: "c2c:U1", text: "甲。乙。", replyTo: "M21", deliveryId: "D2" });
+  const before = h.calls.length;
+  await h.outbound.send({ peer: "c2c:U1", text: "甲。乙。", replyTo: "M21", deliveryId: "D2" });
+  assert.equal(h.calls.length, before);
+  assert.equal(h.outbound.lastDelivery()!.status, "sent");
+});
+
+test("原文变化后拒绝续发", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 1, failure: new ApiError("拒绝", 400) });
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。", deliveryId: "D3" }));
+  await assert.rejects(
+    () => h.outbound.send({ peer: "c2c:U1", text: "另。乙。", deliveryId: "D3" }),
+    /原文已经变化/,
+  );
+});
+
+test("存在结果未知的分段时禁止续发", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 2, failure: new TypeError("fetch failed") });
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。", deliveryId: "D4" }));
+  const ledger = await h.ledgers.load("D4");
+  assert.equal(countsOf(ledger!).unknown, 1);
+  const before = h.calls.length;
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。", deliveryId: "D4" }), /禁止自动续发/);
+  assert.equal(h.calls.length, before);
+});
+
+test("续发接口只发送未完成段", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 2, failure: new ApiError("拒绝", 400) });
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。", deliveryId: "D5" }));
+  h.control.failAt = 0;
+  const report = await h.outbound.resume("D5");
+  assert.equal(report.status, "sent");
+  assert.deepEqual(h.calls.slice(2).map((call) => call.body.content), ["乙。", "丙。"]);
+});
+
+/* ---------------- 被动窗口额度 ---------------- */
+
+test("失败的段不占用被动回复次数", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 2 }, failAt: 2, failure: new ApiError("拒绝", 400) });
+  h.outbound.noteIncoming("c2c:U1", "M30");
+  await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。", replyTo: "M30" }));
+  assert.equal(h.outbound.window("c2c:U1")!.used, 1);
 });

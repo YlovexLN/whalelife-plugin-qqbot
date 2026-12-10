@@ -7,6 +7,7 @@ import { Api } from "./api.ts";
 import { Gateway, type GatewayStatus, type SocketFactory } from "./gateway.ts";
 import { Inbound } from "./inbound.ts";
 import { Outbound, directPeer, groupPeer, type DeliveryReport, type OutgoingMessage } from "./outbound.ts";
+import { countsOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
 import { intentsFor } from "./events.ts";
 import { credentials, sanitize, type Settings } from "./config.ts";
 import type { ChannelImage } from "./types.ts";
@@ -55,6 +56,8 @@ export type BotOptions = {
   fetch?: BinaryFetch;
   makeSocket?: SocketFactory;
   timers?: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
+  /** 逐段投递账本；缺失时发送照常，只是没有幂等与续发。 */
+  ledger?: DeliveryLedgers;
 };
 
 export type BotEvent = { at: string; kind: string; who: string; text: string; ok: boolean };
@@ -93,11 +96,13 @@ export class Bot {
   #lastError = "";
   #gatewayStatus: GatewayStatus = "idle";
   #gatewayDetail = "";
+  #ledger: DeliveryLedgers | undefined;
 
   constructor(options: BotOptions) {
     this.#options = options;
     this.#settings = options.settings;
     this.#now = options.now ?? Date.now;
+    this.#ledger = options.ledger;
     this.#tokens = new TokenSource({
       appId: this.#settings.appId,
       appSecret: this.#settings.appSecret,
@@ -112,6 +117,7 @@ export class Bot {
       signal: options.signal,
       logger: options.logger,
       now: this.#now,
+      ...(options.ledger ? { ledger: options.ledger } : {}),
     });
     this.#inbound = new Inbound({
       settings: () => this.#settings,
@@ -215,7 +221,7 @@ export class Bot {
   }
 
   /** 渠道适配器的发送入口：文本按段落切分，图片走富媒体上传。 */
-  async send(message: OutgoingMessage, options?: { signal?: AbortSignal }): Promise<void> {
+  async send(message: OutgoingMessage, options?: { signal?: AbortSignal; segment?: boolean }): Promise<void> {
     try {
       await this.#outbound.send(message, options);
       this.#replied += 1;
@@ -226,8 +232,25 @@ export class Bot {
     }
   }
 
-  async sendText(peer: string, text: string): Promise<void> {
-    await this.send({ peer, text });
+  /** 直接发送文本；工具与主动发送用 segment:false 保持单条。 */
+  async sendText(peer: string, text: string, options?: { segment?: boolean; signal?: AbortSignal }): Promise<void> {
+    await this.send({ peer, text }, options);
+  }
+
+  /** 未完成的投递（有未发送段或结果未知段）。 */
+  async pendingDeliveries(): Promise<Ledger[]> {
+    const ledgers = this.#ledger;
+    if (!ledgers) return [];
+    const all = await ledgers.list();
+    return all.filter((ledger) => {
+      const counts = countsOf(ledger);
+      return counts.notSent > 0 || counts.unknown > 0;
+    });
+  }
+
+  /** 显式续发：只发送未完成的段，不重新生成、不重发已送达内容。 */
+  async resumeDelivery(deliveryId: string, options?: { signal?: AbortSignal }): Promise<DeliveryReport> {
+    return await this.#outbound.resume(deliveryId, options);
   }
 
   async sendImage(peer: string, url: string): Promise<void> {

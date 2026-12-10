@@ -4,6 +4,7 @@
  */
 import { ApiError, fileTypeOf, type Api } from "./api.ts";
 import { segmentText } from "./segment.ts";
+import { countsOf, fingerprintOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
 import type { Settings } from "./config.ts";
 
 /** 被动回复窗口 60 分钟；单聊 4 次、群 5 次（机器人为群主/管理员时为 50 次，这里取保守值）。 */
@@ -66,7 +67,7 @@ export type SegmentReceipt = {
   at: string;
 };
 
-export type DeliveryStatus = "sent" | "partial" | "failed" | "unknown" | "cancelled";
+export type DeliveryStatus = "sent" | "partial" | "failed" | "unknown" | "cancelled" | "skipped";
 
 export type DeliveryReport = {
   peer: string;
@@ -115,10 +116,15 @@ function defaultWait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function classifyFailure(error: any, signal?: AbortSignal): "failed" | "unknown" | "cancelled" {
+/** 只有平台明确拒绝才能判定「未送达」。5xx、408、网络中断与超时都可能已经投递，一律记未知。 */
+export function classifyFailure(error: any, signal?: AbortSignal): "failed" | "unknown" | "cancelled" {
   if (signal?.aborted || error?.name === "AbortError") return "cancelled";
-  // 平台明确拒绝（HTTP 4xx/5xx 或业务 code）说明这一段没有送达；其余网络错误无法判断。
-  if (error instanceof ApiError) return "failed";
+  if (!(error instanceof ApiError)) return "unknown";
+  const status = error.status;
+  // HTTP 200 却带业务 code：平台在响应体里明确拒绝。
+  if (status === 200 && typeof error.code === "number") return "failed";
+  if (status === 408) return "unknown";
+  if (status >= 400 && status < 500) return "failed";
   return "unknown";
 }
 
@@ -145,6 +151,8 @@ type Options = {
   logger?: Logger;
   now?: () => number;
   wait?: Wait;
+  /** 逐段账本；缺失时退化为「只发不记」，不阻断发送。 */
+  ledger?: DeliveryLedgers;
 };
 
 export type OutgoingMessage = { peer: string; text: string; replyTo?: string; deliveryId?: string };
@@ -156,6 +164,7 @@ export class Outbound {
   #logger: Logger | undefined;
   #now: () => number;
   #wait: Wait;
+  #ledgers: DeliveryLedgers | undefined;
   #windows = new Map<string, { at: number; used: number }>();
   #lastByPeer = new Map<string, string>();
   #lastDelivery: DeliveryReport | null = null;
@@ -167,6 +176,7 @@ export class Outbound {
     this.#logger = options.logger;
     this.#now = options.now ?? Date.now;
     this.#wait = options.wait ?? defaultWait;
+    this.#ledgers = options.ledger;
   }
 
   /** 入站时登记窗口起点，出站时用它判断被动回复是否仍然有效。 */
@@ -181,15 +191,23 @@ export class Outbound {
     }
   }
 
-  async send(message: OutgoingMessage, options?: { signal?: AbortSignal }): Promise<void> {
+  async send(message: OutgoingMessage, options?: { signal?: AbortSignal; segment?: boolean }): Promise<void> {
     const text = typeof message.text === "string" ? message.text : "";
-    if (!text.trim()) return;
     const target = parsePeer(message.peer);
     if (!target) throw new Error("peer 格式无效：" + message.peer);
     const settings = this.#settings();
     const signal = options?.signal ?? this.#signal;
-    const segmented = settings.segmentEnabled &&
-      (target.kind === "direct" ? settings.segmentDirect : settings.segmentGroup);
+    if (!text.trim()) {
+      // 空文本不发送，但也要留下回执，避免页面继续显示上一次的陈旧状态。
+      this.#lastDelivery = {
+        peer: message.peer, at: new Date(this.#now()).toISOString(), total: 0, sent: 0,
+        status: "skipped", segmented: false, receipts: [],
+      };
+      return;
+    }
+    const segmented = options?.segment === false
+      ? false
+      : settings.segmentEnabled && (target.kind === "direct" ? settings.segmentDirect : settings.segmentGroup);
     const chunks = segmented
       ? segmentText({
         text,
@@ -198,6 +216,9 @@ export class Outbound {
         delimiters: settings.segmentDelimiters,
       })
       : splitText(text, settings.maxChars);
+    if (segmented && chunks.length > settings.segmentMaxParts) {
+      throw new Error("分段后共 " + chunks.length + " 条，超过上限 " + settings.segmentMaxParts + " 条，没有发送任何内容；请提高单段字符数、调整分段规则，或在设置里放宽上限");
+    }
     await this.#deliver(message, target, (msgId, seq) => ({ msg_type: 0, content: "", ...(msgId ? { msg_id: msgId, msg_seq: seq } : {}) }), chunks, { segmented, signal });
   }
 
@@ -222,6 +243,32 @@ export class Outbound {
     return this.#lastDelivery;
   }
 
+  /** 显式续发：只发送账本里未完成的段，沿用原目标与原分段，不重新生成。 */
+  async resume(deliveryId: string, options?: { signal?: AbortSignal }): Promise<DeliveryReport> {
+    const ledgers = this.#ledgers;
+    if (!ledgers) throw new Error("没有配置投递账本，无法续发");
+    const ledger = await ledgers.load(deliveryId);
+    if (!ledger) throw new Error("找不到这条投递的记录，不能续发");
+    const target = parsePeer(ledger.peer);
+    if (!target) throw new Error("账本里的 peer 格式无效：" + ledger.peer);
+    const counts = countsOf(ledger);
+    if (counts.unknown > 0) {
+      throw new Error("这条投递有 " + counts.unknown + " 段结果未知，禁止续发；请先人工核对");
+    }
+    const signal = options?.signal ?? this.#signal;
+    await this.#deliver(
+      { peer: ledger.peer, text: "", deliveryId },
+      target,
+      (msgId, seq) => ({ msg_type: 0, content: "", ...(msgId ? { msg_id: msgId, msg_seq: seq } : {}) }),
+      ledger.texts,
+      { segmented: true, signal },
+    );
+    return this.#lastDelivery ?? {
+      peer: ledger.peer, at: new Date(this.#now()).toISOString(), total: ledger.texts.length,
+      sent: counts.sent, status: "sent", segmented: true, receipts: [],
+    };
+  }
+
   async #deliver(
     message: OutgoingMessage,
     target: Peer,
@@ -231,6 +278,37 @@ export class Outbound {
   ): Promise<void> {
     const settings = this.#settings();
     const limit = target.kind === "direct" ? DIRECT_REPLY_LIMIT : GROUP_REPLY_LIMIT;
+    const total = chunks.length;
+    const deliveryId = typeof message.deliveryId === "string" ? message.deliveryId : "";
+    const ledgers = this.#ledgers;
+    // 逐段账本：同一 deliveryId 再次进入时只补发未完成的段，绝不重发已确认送达的内容。
+    let ledger: Ledger | null = null;
+    let pending = Array.from({ length: total }, (_, index) => index + 1);
+    if (deliveryId && ledgers) {
+      ledger = await ledgers.load(deliveryId);
+      if (ledger) {
+        if (ledger.peer !== message.peer) throw new Error("这条投递属于另一个会话，不能跨会话续发");
+        if (ledger.fingerprint !== fingerprintOf(chunks)) throw new Error("同一次投递的原文已经变化，不能续发；请重新生成回复");
+        const counts = countsOf(ledger);
+        if (counts.unknown > 0) {
+          throw new Error("这次投递有 " + counts.unknown + " 段结果未知，禁止自动续发；请先人工核对后再决定");
+        }
+        pending = [];
+        for (let index = 1; index <= total; index += 1) {
+          const part = ledger.parts[index - 1];
+          if (!part || part.state !== "sent") pending.push(index);
+        }
+        if (!pending.length) {
+          this.#lastDelivery = {
+            peer: message.peer, at: new Date(this.#now()).toISOString(), total, sent: total,
+            status: "sent", segmented: options.segmented, receipts: [],
+          };
+          this.#logger?.info("这次投递已全部确认送达，跳过重复发送", { peer: message.peer, deliveryId });
+          return;
+        }
+        this.#logger?.info("只续发未完成的分段", { peer: message.peer, deliveryId, pending: pending.length, total });
+      }
+    }
     let msgId = message.replyTo || this.#lastByPeer.get(message.peer) || "";
     const known = msgId ? this.#windows.get(msgId) : undefined;
     if (msgId && known && (this.#now() - known.at > PASSIVE_WINDOW_MS || known.used >= limit)) {
@@ -241,17 +319,26 @@ export class Outbound {
       msgId = "";
     }
     // 分段前先核对窗口余量：不够就整体改发主动消息，或在发送第一条之前失败，避免半截投递。
-    if (msgId && chunks.length > 1) {
+    if (msgId && pending.length > 1) {
       const remaining = known ? Math.max(0, limit - known.used) : limit;
-      if (chunks.length > remaining) {
+      if (pending.length > remaining) {
         if (!settings.allowActiveMessage) {
-          throw new Error("分段后需要 " + chunks.length + " 条消息，被动回复窗口只剩 " + remaining + " 条；请减少分段或开启主动消息");
+          throw new Error("分段后需要 " + pending.length + " 条消息，被动回复窗口只剩 " + remaining + " 条；请减少分段或开启主动消息");
         }
-        this.#logger?.info("分段超出被动回复窗口，整批改发主动消息", { peer: message.peer, chunks: chunks.length, remaining });
+        this.#logger?.info("分段超出被动回复窗口，整批改发主动消息", { peer: message.peer, chunks: pending.length, remaining });
         msgId = "";
       }
     }
     const interval = options.segmented ? Math.max(0, settings.segmentIntervalMs) : 0;
+    if (deliveryId && ledgers && !ledger) {
+      // 账本写不进去不能阻断发送：只是失去一次幂等保护。
+      ledger = await ledgers.begin({
+        deliveryId,
+        peer: message.peer,
+        texts: chunks,
+        intervals: chunks.map((_, index) => index < total - 1 ? interval : 0),
+      }).catch(() => null);
+    }
     const receipts: SegmentReceipt[] = [];
     const at = () => new Date(this.#now()).toISOString();
     const signal = options.signal;
@@ -281,34 +368,55 @@ export class Outbound {
       this.#logger?.warn(messageText, { peer: message.peer, sent: report.sent, total: report.total, status });
       throw new SegmentDeliveryError(messageText, report);
     };
-    for (let index = 0; index < chunks.length; index += 1) {
+    for (let position = 0; position < pending.length; position += 1) {
+      const index = pending[position];
+      const chunk = chunks[index - 1];
       if (signal?.aborted) fail("cancelled", "发送已取消");
       const seq = msgId ? this.#nextSeq(msgId) : 0;
       const body = build(msgId, seq);
-      body.content = chunks[index];
+      body.content = chunk;
       try {
-        if (target.kind === "direct") await this.#api.sendDirectMessage(target.user, body, signal);
-        else await this.#api.sendGroupMessage(target.group, body, signal);
-        receipts.push({ index: index + 1, total: chunks.length, chars: chunks[index].length, status: "sent", msgId, seq, at: at() });
-        this.#logger?.info("已发送第 " + (index + 1) + "/" + chunks.length + " 段", { peer: message.peer, msgId, seq, chars: chunks[index].length });
+        const payload = target.kind === "direct"
+          ? await this.#api.sendDirectMessage(target.user, body, signal)
+          : await this.#api.sendGroupMessage(target.group, body, signal);
+        const messageId = typeof payload?.id === "string" ? payload.id : "";
+        receipts.push({ index, total, chars: chunk.length, status: "sent", msgId, seq, at: at() });
+        if (ledger && ledgers) {
+          await ledgers.mark(ledger, { index, chars: chunk.length, state: "sent", msgId, seq, messageId, at: at() }).catch(() => undefined);
+        }
+        this.#logger?.info("已发送第 " + index + "/" + total + " 段", { peer: message.peer, msgId, seq, chars: chunk.length });
       } catch (error: any) {
         const kind = classifyFailure(error, signal);
         const reason = String(error?.message ?? error);
+        if (kind !== "cancelled" && msgId) this.#unuseSeq(msgId);
         receipts.push({
-          index: index + 1, total: chunks.length, chars: chunks[index].length,
+          index, total, chars: chunk.length,
           status: kind === "cancelled" ? "skipped" : kind, msgId, seq, error: reason, at: at(),
         });
+        if (ledger && ledgers && kind !== "cancelled") {
+          await ledgers.mark(ledger, {
+            index, chars: chunk.length, state: kind === "failed" ? "failed" : "unknown",
+            msgId, seq, ...(kind === "failed" ? { notSent: true as const } : {}), error: reason, at: at(),
+          }).catch(() => undefined);
+        }
         if (kind === "cancelled") fail("cancelled", reason);
         const sent = receipts.filter((item) => item.status === "sent").length;
         fail(kind === "failed" ? (sent ? "partial" : "failed") : "unknown", reason);
       }
-      if (index < chunks.length - 1 && interval > 0) {
+      if (position < pending.length - 1 && interval > 0) {
         try { await this.#wait(interval, signal); }
         catch (error: any) { fail("cancelled", String(error?.message ?? error)); }
       }
     }
     const report = finish("sent");
     this.#lastDelivery = report;
+  }
+
+  /** 发送失败时归还被动回复额度：没送达的段不应占用平台次数。 */
+  #unuseSeq(msgId: string): void {
+    const entry = this.#windows.get(msgId);
+    if (!entry) return;
+    entry.used = Math.max(0, entry.used - 1);
   }
 
   #nextSeq(msgId: string): number {

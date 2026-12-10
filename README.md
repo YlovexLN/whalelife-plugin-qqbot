@@ -4,7 +4,7 @@
 单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.0.3
+- 版本：0.0.4
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -22,7 +22,7 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.0.3.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+1. 在控制台「插件」页安装发行包 `qqbot-0.0.4.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
 2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
 
@@ -52,6 +52,8 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 | `segmentMinChars` | 尾段短于该长度时并入上一段 | `40` |
 | `segmentDelimiters` | 额外分段标点，按字符匹配 | 空 |
 | `segmentIntervalMs` | 相邻两段的发送间隔（毫秒） | `400` |
+| `segmentMaxParts` | 一条回复最多拆成几段；超过就整条不发，避免刷屏 | `8` |
+| `deliveryRetention` | 逐段投递账本保留条数（未完成的永远保留） | `100` |
 | `allowUsers` / `allowGroups` | 白名单，留空表示不限制 | 空 |
 | `reconnectMaxMs` | 重连退避上限 | `60000` |
 | `requestTimeoutMs` | 单次 HTTP 超时 | `15000` |
@@ -70,7 +72,12 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 - **不丢字**：各段按顺序拼接严格等于原文，不重复、不打乱顺序。
 - **顺序与间隔**：逐段发送，段间等待 `segmentIntervalMs`，每段各占一个 `msg_seq`；宿主取消信号会在段间停止。
 - **被动回复窗口**：分段数超过窗口余量时，未开启 `allowActiveMessage` 会在发送第一条前报错；开启后整批改发主动消息。
-- **回执与失败**：每段记录段号、字符数、`msg_id`/`msg_seq` 与结果。平台明确拒绝记「未送达/部分送达」，网络中断或超时记「结果未知」；失败后不自动重试整条回复，避免重复投递。设置页「上次发送」显示最近一次结果。
+- **段数上限**：一条回复超过 `segmentMaxParts` 段时整条都不发送（不是截断），避免刷屏或越过平台频控。
+- **回执与失败**：每段记录段号、字符数、`msg_id`/`msg_seq` 与结果。平台明确拒绝（4xx / 业务错误码）记「未送达」，网络中断、超时与 5xx 记「结果未知」；失败后不自动重试整条回复，避免重复投递。设置页「上次发送」显示最近一次结果。
+- **逐段账本**：带 `deliveryId` 的回复按段落盘（`delivery-<hash>.json` + `deliveries.json` 索引）。同一 `deliveryId` 重新进入时只补发未发送的段，已送达的段不会重复；原文指纹变化、peer 变化、或存在「结果未知」的段时一律拒绝，交给人核对。
+- **被动窗口额度**：失败的段不占用 `msg_seq`，不会白白吃掉被动回复次数。
+
+设置页勾选分段后可以看到「最多分段数」，以及当前未完成投递的条数。
 
 ## 会话与 peer
 
@@ -84,7 +91,7 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 ## 工具
 
-- `qqbot_send({peer, text})`：向指定会话发文本（需 `permission` 允许）。
+- `qqbot_send({peer, text})`：向指定会话发文本（需 `permission` 允许）。工具是显式的一次性发送，**不分段**，避免模型以为只发了一条却刷出多条消息。
 - `qqbot_send_image({peer, url})`：按 URL 上传并发送富媒体（图片/视频/语音/文件按扩展名推断 `file_type`）。
 - `qqbot_status()`：网关状态、intents、收发计数与最近事件。
 
@@ -93,10 +100,15 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 插件提供 `qqbot` 服务（`apiVersion: "1.0.0"`）：
 
 ```ts
-ctx.get("qqbot").sendText(peer, text);
+ctx.get("qqbot").sendText(peer, text);            // 走配置里的分段规则
 ctx.get("qqbot").sendImage(peer, url);
 ctx.get("qqbot").status();
+ctx.get("qqbot").listDeliveries();                // 未完成的投递（不含正文）
+ctx.get("qqbot").deliveryDetail(deliveryId);      // 逐段状态与正文
+await ctx.get("qqbot").resumeDelivery(deliveryId); // 显式续发，只补未发送段
 ```
+
+续发只补发账本里未完成的段；存在「结果未知」的段时直接报错，不做自动重放。
 
 ## 能力与限制（务必阅读）
 
@@ -156,8 +168,8 @@ src/tools.ts      模型工具
 2. 打同版本标签并推送：
 
    ```sh
-   git tag -a v0.0.3 -m "qqbot 0.0.3"
-   git push origin v0.0.3
+   git tag -a v0.0.4 -m "qqbot 0.0.4"
+   git push origin v0.0.4
    ```
 
 3. `发布插件包`工作流会核对标签与 `plugin.yaml` 版本一致、跑测试和类型检查、生成 `.wlpkg.gz`、解包自检，再创建正式 Release 并附上安装包、字节数与 SHA-256。
@@ -180,7 +192,7 @@ bash .github/scripts/build-package.sh . /tmp/qqbot-dist v0.1.15
 也可以在已检出的主仓里直接执行 `node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out`。
 
 - 输出目录必须在**插件目录之外**，落在插件目录内打包器会报「请选择插件目录以外的输出位置」。
-- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.2.wlpkg.gz`。
+- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.4.wlpkg.gz`。
 - 只有与 `plugin.yaml` 版本一致的**正式** Release 才挂这个附件；投稿与复审按主仓 `market/community-packages.md` 走。
 - `.github/` 不会进发行包（打包器排除点号开头的路径），`README.md`、`AGENTS.md`、`tests/` 则会进包，所以文档改动只随**下一个版本**生效，已发布的附件不重发。
 

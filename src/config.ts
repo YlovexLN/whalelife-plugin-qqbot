@@ -37,6 +37,10 @@ export type Settings = {
   segmentDelimiters: string;
   /** 相邻两段之间的等待毫秒数。 */
   segmentIntervalMs: number;
+  /** 单次回复最多拆成几条；超过则整条不发，避免刷屏与越界。 */
+  segmentMaxParts: number;
+  /** 逐段投递账本保留条数（未完成的总是保留）。 */
+  deliveryRetention: number;
   /** 白名单：为空表示不限制。 */
   allowUsers: string[];
   allowGroups: string[];
@@ -63,6 +67,8 @@ export const DEFAULTS: Settings = {
   segmentMinChars: 40,
   segmentDelimiters: "",
   segmentIntervalMs: 400,
+  segmentMaxParts: 8,
+  deliveryRetention: 100,
   allowUsers: [],
   allowGroups: [],
   reconnectMaxMs: 60000,
@@ -117,6 +123,8 @@ export function sanitize(raw: unknown): Settings {
     segmentMinChars: whole(source.segmentMinChars, DEFAULTS.segmentMinChars, 20, 1000),
     segmentDelimiters: text(source.segmentDelimiters, DEFAULTS.segmentDelimiters, 40).trim(),
     segmentIntervalMs: whole(source.segmentIntervalMs, DEFAULTS.segmentIntervalMs, 0, 10000),
+    segmentMaxParts: whole(source.segmentMaxParts, DEFAULTS.segmentMaxParts, 1, 64),
+    deliveryRetention: whole(source.deliveryRetention, DEFAULTS.deliveryRetention, 10, 1000),
     allowUsers: textList(source.allowUsers),
     allowGroups: textList(source.allowGroups),
     reconnectMaxMs: whole(source.reconnectMaxMs, DEFAULTS.reconnectMaxMs, 1000, 600000),

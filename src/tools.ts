@@ -6,7 +6,7 @@ import type { PluginContext } from "./context.ts";
 
 type BotLike = {
   status(): any;
-  sendText(peer: string, text: string): Promise<void>;
+  sendText(peer: string, text: string, options?: { segment?: boolean }): Promise<void>;
   sendImage(peer: string, url: string): Promise<void>;
 };
 
@@ -26,7 +26,8 @@ export function registerTools(ctx: PluginContext, bot: BotLike): void {
       const text = String(args?.text ?? "");
       if (!peer) return "缺少 peer";
       if (!text.trim()) return "缺少 text";
-      await bot.sendText(peer, text);
+      // 工具是显式的一次性发送：不分段，避免模型以为只发了一条却刷出多条消息。
+      await bot.sendText(peer, text, { segment: false });
       return "已发送";
     },
   });

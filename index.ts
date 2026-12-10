@@ -5,6 +5,7 @@
 import type { PluginContext } from "./src/context.ts";
 import { Bot } from "./src/bot.ts";
 import { CONFIG_FILE, DEFAULTS, sanitize, type Settings } from "./src/config.ts";
+import { DeliveryLedgers, countsOf } from "./src/delivery-ledger.ts";
 import { registerSettingsPage } from "./src/page.ts";
 import { registerTools } from "./src/tools.ts";
 
@@ -14,13 +15,22 @@ export async function apply(ctx: PluginContext): Promise<void> {
   try { raw = await ctx.config.read<Partial<Settings>>(CONFIG_FILE); }
   catch (error: any) { ctx.logger.info("尚未保存过配置，使用默认值", { error: String(error?.message ?? error) }); }
 
+  // 账本只经宿主公开的插件配置读写落盘；保留条数跟随当前设置。
+  let botRef: Bot | null = null;
+  const ledgers = new DeliveryLedgers({
+    read: (file) => ctx.config.read(file),
+    save: (file, value) => ctx.config.save(file, value),
+  }, () => botRef?.settings.deliveryRetention ?? DEFAULTS.deliveryRetention);
+
   const bot = new Bot({
     settings: sanitize(raw),
     save: (next) => ctx.config.save(CONFIG_FILE, next),
     channels: ctx.channels as any,
     logger: ctx.logger,
     signal: ctx.signal,
+    ledger: ledgers,
   });
+  botRef = bot;
 
   ctx.effect(() => () => bot.stop());
 
@@ -29,10 +39,40 @@ export async function apply(ctx: PluginContext): Promise<void> {
     status: () => bot.status(),
     sendText: (peer: string, text: string) => bot.sendText(peer, text),
     sendImage: (peer: string, url: string) => bot.sendImage(peer, url),
+    /** 未完成的投递摘要（不含正文）。 */
+    listDeliveries: async () => (await bot.pendingDeliveries()).map((ledger) => ({
+      deliveryId: ledger.deliveryId,
+      peer: ledger.peer,
+      createdAt: ledger.createdAt,
+      updatedAt: ledger.updatedAt,
+      ...countsOf(ledger),
+    })),
+    /** 逐段状态；正文会随明细返回，调用方按资料处理。 */
+    deliveryDetail: async (deliveryId: string) => {
+      const ledger = await ledgers.load(String(deliveryId ?? ""));
+      if (!ledger) return null;
+      return {
+        deliveryId: ledger.deliveryId,
+        peer: ledger.peer,
+        createdAt: ledger.createdAt,
+        updatedAt: ledger.updatedAt,
+        ...countsOf(ledger),
+        parts: ledger.texts.map((text, index) => ({
+          index: index + 1,
+          text,
+          state: ledger.parts[index]?.state ?? "not_sent",
+          messageId: ledger.parts[index]?.messageId,
+          error: ledger.parts[index]?.error,
+        })),
+      };
+    },
+    /** 显式续发：只补发未发送的段；有未知段时抛错拒绝。 */
+    resumeDelivery: (deliveryId: string) => bot.resumeDelivery(String(deliveryId ?? "")),
   });
 
   registerTools(ctx, bot);
   registerSettingsPage(ctx, bot);
   await bot.start();
+  void ledgers.prune().catch(() => undefined);
   ctx.logger.info("QQ 官方机器人已启动", { account: bot.account });
 }
