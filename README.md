@@ -52,6 +52,9 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 配置写在插件数据目录的 `data/config.json`，删除该文件即恢复默认。
 
+> **密钥卫生**：`appSecret` 只保存在这个文件里（Docker 部署时在宿主 `data/plugins/qqbot/data/`），控制台页面只显示「已保存」、不回显内容。
+> 不要把该文件提交进仓库、贴进 Issue 或截图；`.gitignore` 已排除 `data/`。怀疑泄漏时到 QQ 开放平台重置 AppSecret，再在设置页填入新值。
+
 ## 会话与 peer
 
 | 场景 | peer |
