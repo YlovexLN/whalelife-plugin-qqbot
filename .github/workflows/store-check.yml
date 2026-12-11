@@ -1,0 +1,84 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 商店试装检查：按公开目录里本平台的记录下载正式附件、核对字节数与 SHA-256，
+# 再装进临时宿主检查插件状态、设置页与清理。
+# 它验证的是「商店里已发布的那个版本还能不能装」，跟本次提交无关，
+# 所以不跟着每次推送跑：每天定时一次，或手动触发。
+name: 商店试装检查
+
+on:
+  schedule:
+    # 每天 UTC 03:00（北京时间 11:00）
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-check
+  cancel-in-progress: false
+
+env:
+  WHALELIFE_REF: v0.1.15
+
+jobs:
+  trial:
+    name: 试装验证（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: win32-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 检出主仓试用工具
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife whalelife
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 生成三平台草稿目录
+        shell: bash
+        run: node .github/scripts/ci-catalog.mjs "$RUNNER_TEMP/catalog.json"
+
+      - name: 安装主仓运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      # 待测版本从公开目录里读，不写死。
+      - name: 读取目录里的待测版本
+        id: target
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const catalog = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const entry = catalog.community.find(item => item.id === "qqbot");
+            if (!entry?.version) throw Error("目录里没有 qqbot 版本");
+            console.log(entry.version);
+          ' "$RUNNER_TEMP/catalog.json")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "待测版本：$version"
+
+      - name: 验证安装计划
+        run: node whalelife/tools/trial-community-package.mjs "${{ runner.temp }}/catalog.json" qqbot "${{ steps.target.outputs.version }}"
+
+      # 下载、核对、试装、检查设置页、清理都在脚本里，三平台跑同一份 Node 代码。
+      - name: 实际试装并验证设置页
+        run: node .github/scripts/trial-check.mjs --whalelife whalelife --catalog "${{ runner.temp }}/catalog.json" --id qqbot --version "${{ steps.target.outputs.version }}"
