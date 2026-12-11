@@ -65,6 +65,20 @@ jobs:
             exit 1
           fi
 
+      # 只校验版本号不够：从旧分支或旧提交打标签，Release 会和主干不一致，而且没人会发现。
+      - name: 核对标签在 main 上
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$REF_TYPE $REF_NAME 指向的提交不在 main 上，拒绝发版；先合进 main 再重新打标签。"
+            exit 1
+          fi
+          echo "$REF_TYPE $REF_NAME 指向的提交在 main 上：$(git rev-parse --short HEAD)"
+
       - name: 跑测试与类型检查
         run: |
           set -euo pipefail
