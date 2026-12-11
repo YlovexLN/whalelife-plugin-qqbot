@@ -4,7 +4,7 @@
 单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.0.4
+- 版本：0.0.5
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -15,14 +15,14 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 | 平台 | 实测环境 | 结果 |
 | --- | --- | --- |
-| Windows | Node v26.13.1 / win32 x64 | `node --test` 90/90 通过 |
+| Windows | Node v26.13.1 / win32 x64 | `node --test` 92/92 通过 |
 | Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 66/66 通过（0.0.3 时验证） |
 
 宿主运行时要求 Node 24 及以上（全局 `WebSocket` 自 Node 22 起提供）。
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.0.4.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+1. 在控制台「插件」页安装发行包 `qqbot-0.0.5.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
 2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
 
@@ -40,7 +40,7 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 | --- | --- | --- |
 | `appId` / `appSecret` | 开放平台凭证；AppSecret 只写不回显 | 空 |
 | `enabled` | 关闭后不连接网关，页面与工具仍可用 | `true` |
-| `permission` | 回传给主干的权限档位 `off` / `ask` / `full` | `full` |
+| `permission` | 回传给主干的权限档位 `off` / `ask` / `full` | `ask` |
 | `direct` | 接收单聊消息 | `true` |
 | `group` | 接收群内 @ 消息 | `true` |
 | `groupSession` | `member` 每位群成员独立会话；`group` 整群共用一个会话 | `member` |
@@ -55,6 +55,8 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 | `segmentMaxParts` | 一条回复最多拆成几段；超过就整条不发，避免刷屏 | `8` |
 | `deliveryRetention` | 逐段投递账本保留条数（未完成的永远保留） | `100` |
 | `allowUsers` / `allowGroups` | 白名单，留空表示不限制 | 空 |
+
+首次连接默认用 `ask`：只填 AppID 与 AppSecret 时，任何人发来的消息都要先在宿主里确认，才会调用工具。想免确认调用，请把权限切成 `full` **并先填白名单**——两个名单都为空时，能联系到机器人的人都会按所选档位进入宿主，影响范围取决于这台宿主启用了哪些工具。已经保存过的配置不会被改动。
 | `reconnectMaxMs` | 重连退避上限 | `60000` |
 | `requestTimeoutMs` | 单次 HTTP 超时 | `15000` |
 
@@ -140,7 +142,7 @@ await ctx.get("qqbot").resumeDelivery(deliveryId); // 显式续发，只补未�
 ## 开发与测试
 
 ```bash
-node --test --test-concurrency=1 tests/*.test.ts   # 90 个用例，全部使用假 fetch / 假 WebSocket / 假平台，不联网
+node --test --test-concurrency=1 tests/*.test.ts   # 92 个用例，全部使用假 fetch / 假 WebSocket / 假平台，不联网
 ```
 
 代码结构：
@@ -169,8 +171,8 @@ src/tools.ts      模型工具
 2. 打同版本标签并推送：
 
    ```sh
-   git tag -a v0.0.4 -m "qqbot 0.0.4"
-   git push origin v0.0.4
+   git tag -a v0.0.5 -m "qqbot 0.0.5"
+   git push origin v0.0.5
    ```
 
 3. `发布插件包`工作流会核对标签与 `plugin.yaml` 版本一致、跑测试和类型检查、生成 `.wlpkg.gz`、解包自检，再创建正式 Release 并附上安装包、字节数与 SHA-256。
@@ -193,7 +195,7 @@ bash .github/scripts/build-package.sh . /tmp/qqbot-dist v0.1.15
 也可以在已检出的主仓里直接执行 `node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out`。
 
 - 输出目录必须在**插件目录之外**，落在插件目录内打包器会报「请选择插件目录以外的输出位置」。
-- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.4.wlpkg.gz`。
+- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.5.wlpkg.gz`。
 - 只有与 `plugin.yaml` 版本一致的**正式** Release 才挂这个附件；投稿与复审按主仓 `market/community-packages.md` 走。
 - `.github/` 不会进发行包（打包器排除点号开头的路径），`README.md`、`AGENTS.md`、`tests/` 则会进包，所以文档改动只随**下一个版本**生效，已发布的附件不重发。
 

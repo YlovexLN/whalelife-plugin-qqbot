@@ -12,7 +12,10 @@ export type Settings = {
   enabled: boolean;
   appId: string;
   appSecret: string;
-  /** 直接回传给主干的权限档位，与渠道注册的 permission 一致。 */
+  /**
+   * 直接回传给主干的权限档位，与渠道注册的 permission 一致。
+   * 默认「询问」：首次连接只填凭证时，陌生人发来的消息不会直接进入工具调用。
+   */
   permission: Permission;
   /** 订阅单聊（C2C_MESSAGE_CREATE）。 */
   direct: boolean;
@@ -54,7 +57,7 @@ export const DEFAULTS: Settings = {
   enabled: true,
   appId: "",
   appSecret: "",
-  permission: "full",
+  permission: "ask",
   direct: true,
   group: true,
   groupSession: "member",

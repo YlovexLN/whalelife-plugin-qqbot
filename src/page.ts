@@ -149,6 +149,7 @@ function html(settings: Settings, status: any): string {
     "<option value=\"full\"", view.permission === "full" ? " selected" : "", ">完整（可直接使用工具）</option>",
     "<option value=\"ask\"", view.permission === "ask" ? " selected" : "", ">询问</option>",
     "<option value=\"off\"", view.permission === "off" ? " selected" : "", ">关闭（只读）</option></select>",
+    "<p class=\"hint\">首次连接默认「询问」，陌生人的消息不会直接调用工具。选「完整」且白名单为空时，任何能联系到机器人的人都能触发工具调用，请先填用户或群白名单。</p>",
     "<label><input id=\"direct\" type=\"checkbox\"", view.direct ? " checked" : "", "> 接收单聊消息</label>",
     "<label><input id=\"group\" type=\"checkbox\"", view.group ? " checked" : "", "> 接收群聊 @ 消息</label>",
     "<label for=\"groupSession\">群聊会话</label><select id=\"groupSession\">",

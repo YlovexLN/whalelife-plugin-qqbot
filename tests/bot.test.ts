@@ -61,7 +61,7 @@ test("启动时按 AppID 注册渠道并声明跟随当前人格", async () => {
   assert.equal(h.adapters[0].id, "qqbot");
   assert.equal(h.adapters[0].account, "APP1");
   assert.equal(h.adapters[0].personaMode, "active");
-  assert.equal(h.adapters[0].permission, "full");
+  assert.equal(h.adapters[0].permission, "ask");
 });
 
 test("缺少凭证时不连网关并给出可读原因", async () => {

@@ -1,6 +1,6 @@
 id: qqbot
 name: QQ 官方机器人
 description: 通过 QQ 开放平台官方机器人接口（Bot API v2）接入 QQ 单聊与群聊；纯 Node 内置能力，Windows 与 Linux 通用。
-version: 0.0.4
+version: 0.0.5
 apiVersion: 1.x
 depends: [web, channels]
