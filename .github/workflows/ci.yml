@@ -3,6 +3,7 @@
 # Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
 #
 # 推代码触发冒烟：单元测试、类型检查，外加一次打包预演（只上传工件，不发布）。
+# 测试与安装计划都在 GitHub 托管 runner 上跑 linux/x64、win32/x64、linux/arm64，不使用作者本机。
 # 用 branches 过滤，所以推标签只走 release.yml，不会重复触发。
 name: 冒烟测试
 
@@ -24,9 +25,19 @@ env:
 
 jobs:
   test:
-    name: 测试与类型检查
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    name: 测试与类型检查（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: win32-x64
+            os: windows-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - name: 检出插件仓
         uses: actions/checkout@v4
@@ -40,10 +51,46 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: 单元测试
+        shell: bash
         run: node --test --test-concurrency=1 tests/*.test.ts
 
       - name: 类型检查
         run: npx tsc --noEmit
+
+  plan:
+    name: 安装计划（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 检出主仓试用工具
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife whalelife
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 生成三平台草稿目录
+        run: node .github/scripts/ci-catalog.mjs "$RUNNER_TEMP/catalog.json"
+
+      - name: 安装主仓运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: 验证安装计划
+        run: node whalelife/tools/trial-community-package.mjs "$RUNNER_TEMP/catalog.json" qqbot 0.0.5
 
   package:
     name: 打包预演
