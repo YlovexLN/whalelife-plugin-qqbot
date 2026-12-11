@@ -27,6 +27,12 @@ export type Settings = {
   allowActiveMessage: boolean;
   /** 机器人还在回复时收到的补充，是否并进当前轮（插话），而不是排队到下一轮。 */
   interject: boolean;
+  /**
+   * 插话开启时，没有在途轮的情况下先等这么多毫秒再开一轮：
+   * 窗口内连续发来的几条会合并成同一轮，避免「刚发完又补一句」变成两次回复。
+   * 0 表示立即开轮。
+   */
+  interjectWindowMs: number;
   /** 单条发出的最大字符数（平台硬上限），超长按段落切分发送。 */
   maxChars: number;
   /** 是否把一条完整回复拆成多条消息依次发送；关闭时保持单条行为。 */
@@ -67,6 +73,7 @@ export const DEFAULTS: Settings = {
   groupSession: "member",
   allowActiveMessage: false,
   interject: false,
+  interjectWindowMs: 600,
   maxChars: 1800,
   segmentEnabled: false,
   segmentDirect: true,
@@ -125,6 +132,7 @@ export function sanitize(raw: unknown): Settings {
     groupSession: groupSession === "group" ? "group" : "member",
     allowActiveMessage: flag(source.allowActiveMessage, DEFAULTS.allowActiveMessage),
     interject: flag(source.interject, DEFAULTS.interject),
+    interjectWindowMs: whole(source.interjectWindowMs, DEFAULTS.interjectWindowMs, 0, 3000),
     maxChars: whole(source.maxChars, DEFAULTS.maxChars, 100, 5000),
     segmentEnabled: flag(source.segmentEnabled, DEFAULTS.segmentEnabled),
     segmentDirect: flag(source.segmentDirect, DEFAULTS.segmentDirect),

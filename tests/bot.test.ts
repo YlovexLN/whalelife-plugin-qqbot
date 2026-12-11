@@ -181,7 +181,7 @@ function interjectHarness(raw: Record<string, unknown> = {}, behavior: { append?
     now: clock.now,
   });
   const finishAll = () => { for (const resolve of pending.splice(0)) resolve(); };
-  return { bot, sockets, calls, finishAll };
+  return { bot, sockets, calls, finishAll, clock };
 }
 
 async function ready(h: { bot: Bot; sockets: FakeSocket[] }) {
@@ -207,12 +207,50 @@ test('开启插话后，本轮未结束时的补充并进同一轮', async (t) =
   t.after(() => h.bot.stop());
   const socket = await ready(h);
   await say(socket, 'M1', '今天好冷', 2);
+  await h.clock.advance(600);
   await say(socket, 'M2', '多穿点', 3);
   assert.deepEqual(h.calls.open, ['M1']);
   assert.deepEqual(h.calls.append, ['M2']);
   assert.deepEqual(h.calls.receive, []);
 });
 
+
+test('合并窗口把窗口内连发的两条并成一轮', async (t) => {
+  const h = interjectHarness({ interject: true });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  // 窗口未到期：一条都还没开轮
+  assert.deepEqual(h.calls.open, []);
+  await h.clock.advance(600);
+  assert.deepEqual(h.calls.open, ['M1']);
+  assert.deepEqual(h.calls.append, ['M2']);
+  assert.deepEqual(h.calls.receive, []);
+});
+
+test('合并窗口为 0 时立即开轮', async (t) => {
+  const h = interjectHarness({ interject: true, interjectWindowMs: 0 });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  assert.deepEqual(h.calls.open, ['M1']);
+});
+
+test('窗口内继续发消息会顺延窗口', async (t) => {
+  const h = interjectHarness({ interject: true });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await h.clock.advance(400);
+  await say(socket, 'M2', '多穿点', 3);
+  await h.clock.advance(400);
+  // 第二次消息把窗口推后，此时仍不该开轮
+  assert.deepEqual(h.calls.open, []);
+  await h.clock.advance(200);
+  assert.deepEqual(h.calls.open, ['M1']);
+  assert.deepEqual(h.calls.append, ['M2']);
+});
 test('关闭插话时两条消息各走各的 receive', async (t) => {
   const h = interjectHarness({ interject: false });
   t.after(() => h.bot.stop());
@@ -229,6 +267,7 @@ test('插话被宿主判为 closed 时改开新一轮', async (t) => {
   t.after(() => h.bot.stop());
   const socket = await ready(h);
   await say(socket, 'M1', '今天好冷', 2);
+  await h.clock.advance(600);
   await say(socket, 'M2', '多穿点', 3);
   assert.deepEqual(h.calls.open, ['M1', 'M2']);
 });
@@ -238,6 +277,7 @@ test('插话抛错（例如换了发言人）时改开新一轮', async (t) => {
   t.after(() => h.bot.stop());
   const socket = await ready(h);
   await say(socket, 'M1', '今天好冷', 2);
+  await h.clock.advance(600);
   await say(socket, 'M2', '多穿点', 3);
   assert.deepEqual(h.calls.open, ['M1', 'M2']);
 });
@@ -247,9 +287,11 @@ test('本轮结束后再来的消息开新一轮', async (t) => {
   t.after(() => h.bot.stop());
   const socket = await ready(h);
   await say(socket, 'M1', '今天好冷', 2);
+  await h.clock.advance(600);
   h.finishAll();
   await flush();
   await say(socket, 'M2', '多穿点', 3);
+  await h.clock.advance(600);
   assert.deepEqual(h.calls.open, ['M1', 'M2']);
   assert.deepEqual(h.calls.append, []);
 });

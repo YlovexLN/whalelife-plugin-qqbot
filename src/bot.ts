@@ -108,12 +108,19 @@ export class Bot {
   #ledger: DeliveryLedgers | undefined;
   /** 每个会话在途的一轮；有它才能把补充并进同一轮，而不是排队到下一轮。 */
   #turns = new Map<string, { opening: Promise<TurnHandle>; live: boolean }>();
+  /** 合并窗口里暂存的消息：窗口到期后合成一轮，避免连发变成多次回复。 */
+  #buffered = new Map<string, { messages: any[]; options?: { signal?: AbortSignal }; timer: unknown }>();
+  #timers: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
 
   constructor(options: BotOptions) {
     this.#options = options;
     this.#settings = options.settings;
     this.#now = options.now ?? Date.now;
     this.#ledger = options.ledger;
+    this.#timers = options.timers ?? {
+      set: (fn, ms) => setTimeout(fn, ms),
+      clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    };
     this.#tokens = new TokenSource({
       appId: this.#settings.appId,
       appSecret: this.#settings.appSecret,
@@ -286,52 +293,112 @@ export class Bot {
   }
 
   /**
-   * 入站分发：开启了插话且本轮还在途时，把补充并进当前轮；
-   * 否则照旧开一轮或交给宿主的 receive。
+   * 入站分发（插话开启时）：
+   * 1. 本轮还在生成 → 立即 append 并进同一轮（等待只会错过窗口）；
+   * 2. 没有在途轮 → 先压一个 interjectWindowMs 的合并窗口，窗口内连发的几条
+   *    会合并成同一轮，避免「刚发完又补一句」变成两次回复；
+   * 3. 窗口为 0 → 立即开轮，等同于旧行为。
    */
   async #dispatch(message: any, options?: { signal?: AbortSignal }): Promise<unknown> {
     const handle = this.#handle;
     if (!handle) return undefined;
     const peer = typeof message?.peer === "string" ? message.peer : "";
-    if (!this.#settings.interject || !handle.openTurn || !peer) return await handle.receive(message, options);
+    if (!this.#settings.interject || !handle.openTurn || !peer) {
+      // 开关被关掉时把攒着的先发出去，不能因为改配置把用户消息吞掉。
+      if (peer) await this.#flush(peer);
+      return await handle.receive(message, options);
+    }
     const running = this.#turns.get(peer);
-    if (running?.live) {
-      try {
-        const turn = await running.opening;
-        const appended = await turn.append(message);
-        if (appended.status === "accepted" || appended.status === "duplicate") {
-          this.#options.logger.info("插话：已并入当前轮", { peer: peer.slice(0, 16), status: appended.status });
-          return appended;
-        }
-        this.#options.logger.info("插话未生效，改开新一轮", { peer: peer.slice(0, 16), status: appended.status });
-      } catch (error: any) {
-        // 例如群聊里换了发言人：宿主只允许同一发送者补充，这里退回新一轮。
-        this.#options.logger.info("插话失败，改开新一轮", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
+    if (running?.live) return await this.#append(peer, running, message, options, handle);
+
+    const window = this.#settings.interjectWindowMs;
+    if (window <= 0) return await this.#openTurn(peer, message, options);
+    const buffered = this.#buffered.get(peer);
+    const entry = buffered ?? { messages: [] as any[], options, timer: undefined as unknown };
+    if (!buffered) this.#buffered.set(peer, entry);
+    entry.messages.push(message);
+    if (options) entry.options = options;
+    this.#timers.clear(entry.timer);
+    entry.timer = this.#timers.set(() => { void this.#flush(peer); }, window);
+    return { status: "accepted", messageId: message?.messageId };
+  }
+
+  /** 把补充并进在途轮；宿主判为 closed/已满/抛错时改开新一轮。 */
+  async #append(
+    peer: string,
+    running: { opening: Promise<TurnHandle>; live: boolean },
+    message: any,
+    options: { signal?: AbortSignal } | undefined,
+    handle: Handle,
+  ): Promise<unknown> {
+    try {
+      const turn = await running.opening;
+      const appended = await turn.append(message);
+      if (appended.status === "accepted" || appended.status === "duplicate") {
+        this.#options.logger.info("插话：已并入当前轮", { peer: peer.slice(0, 16), status: appended.status });
+        return appended;
       }
+      this.#options.logger.info("插话未生效，改开新一轮", { peer: peer.slice(0, 16), status: appended.status });
+    } catch (error: any) {
+      // 例如群聊里换了发言人：宿主只允许同一发送者补充，这里退回新一轮。
+      this.#options.logger.info("插话失败，改开新一轮", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
     }
     return await this.#openTurn(peer, message, options);
   }
 
-  async #openTurn(peer: string, message: any, options?: { signal?: AbortSignal }): Promise<unknown> {
+  /** 合并窗口到期：开一轮，并把窗口内其余消息依次补进同一轮。 */
+  async #flush(peer: string): Promise<void> {
+    const entry = this.#buffered.get(peer);
+    if (!entry) return;
+    this.#buffered.delete(peer);
+    this.#timers.clear(entry.timer);
     const handle = this.#handle;
-    if (!handle?.openTurn) return await handle?.receive(message, options);
-    let entry: { opening: Promise<TurnHandle>; live: boolean };
+    if (!handle || !entry.messages.length) return;
+    const [first, ...rest] = entry.messages;
+    const turn = await this.#openTurn(peer, first, entry.options);
+    for (const next of rest) {
+      if (turn) {
+        try {
+          const appended = await turn.append(next);
+          if (appended.status === "accepted" || appended.status === "duplicate") {
+            this.#options.logger.info("合并窗口：补充已并进同一轮", { peer: peer.slice(0, 16), status: appended.status });
+            continue;
+          }
+        } catch (error: any) {
+          this.#options.logger.info("合并窗口：补充未能并入，改走新一轮", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
+        }
+      }
+      await handle.receive(next, entry.options).catch((error: any) => {
+        this.#options.logger.warn("合并窗口：消息未能送达宿主", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
+      });
+    }
+  }
+
+  async #openTurn(peer: string, message: any, options?: { signal?: AbortSignal }): Promise<TurnHandle | undefined> {
+    const handle = this.#handle;
+    if (!handle?.openTurn) {
+      await handle?.receive(message, options);
+      return undefined;
+    }
+    let entry: { opening: Promise<TurnHandle>; live: boolean } | undefined;
     try {
       // 先登记在途轮，紧接着的补充才能等到同一个轮句柄。
       const opening = handle.openTurn(message, options);
       entry = { opening, live: true };
       this.#turns.set(peer, entry);
       const turn = await opening;
+      const registered = entry;
       // 轮结束后清表，下一条消息才会开新的一轮。
       void turn.result().catch((error: any) => {
         this.#options.logger.info("插话轮结束（带错误）", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
-      }).finally(() => { this.#forgetTurn(peer, entry); });
+      }).finally(() => { this.#forgetTurn(peer, registered); });
       return turn;
     } catch (error) {
       const current = this.#turns.get(peer);
       if (current) this.#forgetTurn(peer, current);
       this.#options.logger.info("开轮失败，退回宿主 receive", { peer: peer.slice(0, 16), error: String((error as any)?.message ?? error) });
-      return await handle.receive(message, options);
+      await handle.receive(message, options);
+      return undefined;
     }
   }
 
@@ -340,8 +407,9 @@ export class Bot {
     if (this.#turns.get(peer) === entry) this.#turns.delete(peer);
   }
 
-  /** 停用或重建渠道前先关掉输入，避免残留的轮继续接纳补充。 */
+  /** 停用或重建渠道前：先放行窗口里攒着的消息，再关掉在途轮的输入。 */
   #closeTurns() {
+    for (const peer of [...this.#buffered.keys()]) void this.#flush(peer);
     for (const [peer, entry] of this.#turns) {
       void entry.opening
         .then((turn) => turn.closeInput())
