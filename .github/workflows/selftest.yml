@@ -83,12 +83,15 @@ jobs:
           echo "ASSET_URL=$url" >> "$GITHUB_ENV"
 
       - name: 核对正式附件
+        shell: bash
         run: node .github/scripts/selftest-asset.mjs --url "$ASSET_URL" --version "${{ inputs.version }}" --out asset.json
 
       - name: 生成草稿目录
+        shell: bash
         run: node .github/scripts/selftest-catalog.mjs --version "${{ inputs.version }}" --asset-json asset.json --fresh catalog-fresh.json --upgrade catalog-upgrade.json
 
       - name: 从零安装与用户流程
+        shell: bash
         run: node .github/scripts/selftest-run.mjs --whalelife whalelife --fresh catalog-fresh.json --upgrade catalog-upgrade.json --version "${{ inputs.version }}" --previous "${{ inputs.previous_version }}" --upgrade-run "${{ inputs.run_upgrade }}" --report "selftest-${{ matrix.name }}.json" --host-ref "$WHALELIFE_REF"
 
       - name: 上传自测报告
