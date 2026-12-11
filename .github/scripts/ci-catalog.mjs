@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-// CI 用草稿目录：读取公开目录里的 qqbot 条目，补 linux/x64 与 linux/arm64 两条已验证记录。
+// CI 用草稿目录：读取公开目录里的 qqbot 条目，补 linux/x64、linux/arm64 与 win32/x64 三条已验证记录。
+// 发行包是 any/any（纯 Node 内置能力，无原生依赖），所以三条记录复用同一条附件地址与校验值。
 // 只用于在 GitHub 托管 runner 上验证安装计划，不写回公开目录。
 import { writeFileSync } from "node:fs";
 
@@ -21,10 +22,10 @@ const existing = entry.verifiedReleases.filter(r => r.platform !== "any" && r.ar
 const base = existing[0];
 if (!base) throw Error("qqbot 没有可复制的逐平台记录");
 const record = (platform, arch) => ({ ...base, platform, arch });
+const platforms = [["linux", "x64"], ["linux", "arm64"], ["win32", "x64"]];
 entry.verifiedReleases = [
-  ...existing.filter(r => !(r.platform === "linux" && (r.arch === "x64" || r.arch === "arm64"))),
-  record("linux", "x64"),
-  record("linux", "arm64"),
+  ...existing.filter(r => !platforms.some(([platform, arch]) => r.platform === platform && r.arch === arch)),
+  ...platforms.map(([platform, arch]) => record(platform, arch)),
 ];
 
 writeFileSync(target, JSON.stringify(catalog, null, 2) + "\n");

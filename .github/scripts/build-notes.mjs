@@ -4,34 +4,110 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 // 打印发行说明到 stdout，由工作流重定向成 notes.md。
-// 从环境变量读值，避免在 shell 里拼反引号；更新日志从仓库根的 CHANGELOG.md 取。
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+// 更新日志现算，不读手写文档：推 v* 标签触发发布会话时，取「上一个版本标签..本次标签」的
+// 非合并提交，按 conventional commit 的类型分组，写进 Release 页面。
+// 因此检出必须带完整历史与标签（release.yml 已设 fetch-depth: 0、fetch-tags: true）；
+// 浅克隆或非 git 目录下不阻断发版，只在更新日志处说明读不到历史。
+import { execFileSync } from "node:child_process";
 
 const e = process.env;
 const b = String.fromCharCode(96);
 const version = e.PLUGIN_VERSION || "";
 
-/** 抽出 CHANGELOG.md 里 `## <版本>` 到下一个 `## ` 之间的内容。 */
-function changelogOf(target) {
-  if (!target) return "";
+function tryGit(args) {
   try {
-    const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-    const text = readFileSync(join(root, "CHANGELOG.md"), "utf8");
-    const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const heading = new RegExp("^##[ \\t]+" + escaped + "[ \\t]*$", "m").exec(text);
-    if (!heading) return "";
-    const rest = text.slice(heading.index + heading[0].length);
-    const end = rest.search(/^## /m);
-    return (end === -1 ? rest : rest.slice(0, end)).trim();
+    return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
-    // 没有 CHANGELOG.md 也不能阻断发版。
     return "";
   }
 }
 
-const changelog = changelogOf(version) || "本版更新日志待补。";
+/** 本次发布的引用：推标签时是标签名；预演、或该引用在本仓不存在时退回 HEAD。 */
+function currentRef() {
+  const wanted = (e.GITHUB_REF_NAME || e.TAG || "").trim();
+  if (wanted && tryGit(["rev-parse", "--verify", "--quiet", wanted + "^{commit}"])) return wanted;
+  return "HEAD";
+}
+
+/** 上一个版本标签：从本次引用的父提交向前找最近的 v* 标签。 */
+function previousTag(ref) {
+  return tryGit(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ref + "^"]);
+}
+
+const GROUPS = [
+  ["新增", ["feat"]],
+  ["修复", ["fix"]],
+  ["优化", ["perf", "refactor"]],
+  ["回退", ["revert"]],
+  ["文档", ["docs"]],
+  ["维护", ["test", "ci", "build", "chore", "style"]],
+];
+const OTHER = "其它";
+const groupOfType = new Map();
+for (const [title, types] of GROUPS) for (const type of types) groupOfType.set(type, title);
+
+const CONVENTIONAL = /^([a-zA-Z]+)(?:\([^)]*\))?!?:[ \t]+(.+)$/;
+const MAX_WITHOUT_TAG = 40;
+
+/** 读不到历史的原因；空串表示历史可用。 */
+function historyProblem() {
+  const shallow = tryGit(["rev-parse", "--is-shallow-repository"]);
+  if (shallow === "false") return "";
+  if (shallow === "true") {
+    return "检出是浅克隆，读不到提交历史；把 checkout 的 fetch-depth 设为 0 才能生成更新日志。";
+  }
+  return "检出里没有 git 历史，更新日志无法自动生成。";
+}
+
+function readCommits(range) {
+  const out = tryGit(["log", "--no-merges", "--pretty=format:%h%x1f%s", range]);
+  if (!out) return [];
+  const commits = [];
+  for (const line of out.split("\n")) {
+    const at = line.indexOf("\x1f");
+    if (at < 0) continue;
+    const subject = line.slice(at + 1).trim();
+    if (subject) commits.push({ hash: line.slice(0, at), subject });
+  }
+  return commits;
+}
+
+/** 更新日志正文：按提交生成，返回 markdown 行。 */
+function changelog() {
+  const problem = historyProblem();
+  if (problem) return ["> " + problem];
+
+  const ref = currentRef();
+  const prev = previousTag(ref);
+  const all = readCommits(prev ? prev + ".." + ref : ref);
+  const commits = prev ? all : all.slice(0, MAX_WITHOUT_TAG);
+  if (!commits.length) return ["本版没有可列出的提交。"];
+
+  const buckets = new Map();
+  for (const { hash, subject } of commits) {
+    const matched = CONVENTIONAL.exec(subject);
+    const title = (matched && groupOfType.get(matched[1].toLowerCase())) || OTHER;
+    const text = matched ? matched[2].trim() : subject;
+    if (!buckets.has(title)) buckets.set(title, []);
+    buckets.get(title).push("- " + text + "（" + b + hash + b + "）");
+  }
+
+  const scope = prev ? b + prev + ".." + ref + b : b + ref + b;
+  const lines = ["> 由发布流水线按提交生成：" + scope + "，共 " + commits.length + " 条提交。"];
+  for (const [title] of GROUPS) {
+    const items = buckets.get(title);
+    if (items) lines.push("", "### " + title, "", ...items);
+  }
+  const other = buckets.get(OTHER);
+  if (other) lines.push("", "### " + OTHER, "", ...other);
+
+  const repo = (e.GITHUB_REPOSITORY || "").trim();
+  if (repo && prev) {
+    lines.push("", "**完整差异**：https://github.com/" + repo + "/compare/" + prev + "..." + ref);
+  }
+  return lines;
+}
+
 const lines = [
   "## 安装包",
   "",
@@ -43,7 +119,7 @@ const lines = [
   "",
   "## 更新日志",
   "",
-  changelog,
+  ...changelog(),
   "",
   "## 兼容性",
   "",

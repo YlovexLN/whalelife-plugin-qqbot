@@ -4,6 +4,7 @@
 #
 # 推 v* 标签时打包并发正式 Release；workflow_dispatch 默认只预演（dry_run=true），不产生 Release。
 # 打包器来自主仓 iinukami/whalelife 的固定引用，本仓不复制一份。
+# 更新日志由 build-notes.mjs 按「上一个版本标签..本次标签」的提交现场生成，所以检出要带完整历史。
 name: 发布插件包
 
 on:
@@ -22,6 +23,8 @@ on:
 
 permissions:
   contents: write
+  # 发版成功后要触发三平台自测（workflow_dispatch）。
+  actions: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -38,6 +41,10 @@ jobs:
     steps:
       - name: 检出插件仓
         uses: actions/checkout@v4
+        with:
+          # 默认浅克隆只有 1 个提交且没有标签，build-notes.mjs 就取不到区间提交。
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: 准备 Node
         uses: actions/setup-node@v4
@@ -108,6 +115,22 @@ jobs:
             --title "qqbot ${{ steps.version.outputs.version }}" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) \(.digest)"'
+
+      # 正式 Release 建好后自动跑三平台自测，不再靠人记得手动点。
+      - name: 触发三平台自测
+        if: github.ref_type == 'tag' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null | sed 's/^v//' || true)"
+          args=(-f "version=${{ steps.version.outputs.version }}")
+          if [ -n "$previous" ]; then
+            args+=(-f "previous_version=$previous")
+            echo "升级起点：$previous"
+          fi
+          gh workflow run selftest.yml --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          echo "已触发三平台自测：${{ steps.version.outputs.version }}"
 
       - name: 上传预演产物
         if: github.ref_type != 'tag' || inputs.dry_run == true
