@@ -58,7 +58,7 @@ jobs:
         run: npx tsc --noEmit
 
   plan:
-    name: 安装计划（${{ matrix.name }}）
+    name: 试装验证（${{ matrix.name }}）
     strategy:
       fail-fast: false
       matrix:
@@ -68,7 +68,7 @@ jobs:
           - name: linux-arm64
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: 检出插件仓
         uses: actions/checkout@v4
@@ -91,6 +91,99 @@ jobs:
 
       - name: 验证安装计划
         run: node whalelife/tools/trial-community-package.mjs "$RUNNER_TEMP/catalog.json" qqbot 0.0.5
+
+      # 上游 #64 要求证明走的是登记过的正式附件，而不是本地构建；先把字节数与 SHA-256 摆出来。
+      - name: 核对发行包附件
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r asset_url size sha < <(node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const catalog = JSON.parse(readFileSync(process.argv[1], "utf8"));
+            const entry = catalog.community.find(item => item.id === "qqbot");
+            const release = entry.verifiedReleases.find(r => r.platform === "linux" && r.arch === process.arch);
+            if (!release) throw Error("草稿目录没有 linux/" + process.arch + " 记录");
+            console.log(release.assetUrl, release.sizeBytes, release.sha256);
+          ' "$RUNNER_TEMP/catalog.json")
+          echo "发行包地址：$asset_url"
+          curl -fsSL --retry 3 --retry-delay 2 --max-time 600 -o "$RUNNER_TEMP/qqbot.wlpkg.gz" "$asset_url"
+          actual_size="$(stat -c %s "$RUNNER_TEMP/qqbot.wlpkg.gz")"
+          actual_sha="$(sha256sum "$RUNNER_TEMP/qqbot.wlpkg.gz" | cut -d' ' -f1)"
+          echo "发行包大小：$actual_size 字节（审核记录 $size）"
+          echo "发行包 SHA-256：$actual_sha（审核记录 $sha）"
+          if [ "$actual_size" != "$size" ] || [ "$actual_sha" != "$sha" ]; then
+            echo "::error::发行包与审核记录不一致"; exit 1
+          fi
+
+      # 真实下载、校验、安装、启用，再登录临时实例确认设置页可用。
+      - name: 实际试装并验证设置页
+        shell: bash
+        run: |
+          set -uo pipefail
+          set +e
+          log="$RUNNER_TEMP/trial.log"
+          fifo="$RUNNER_TEMP/trial.in"
+          cookies="$RUNNER_TEMP/cookies.txt"
+          page="$RUNNER_TEMP/settings.html"
+          checks=0
+          rm -f "$log" "$cookies" "$page" "$fifo"
+          mkfifo "$fifo"
+
+          # --serve 打印访问地址后等一行回车；用 FIFO 代替人工回车。
+          node whalelife/tools/trial-community-package.mjs "$RUNNER_TEMP/catalog.json" qqbot 0.0.5 --install --serve > "$log" 2>&1 < "$fifo" &
+          trial_pid=$!
+          exec 9> "$fifo"
+
+          url=""
+          for _ in $(seq 1 150); do
+            url="$(grep -Eo 'http://127\.0\.0\.1:[0-9]+/' "$log" | head -1)"
+            [ -n "$url" ] && break
+            kill -0 "$trial_pid" 2>/dev/null || break
+            sleep 2
+          done
+
+          if [ -z "$url" ]; then
+            echo "::error::试装实例没有输出访问地址"
+            cat "$log"
+            kill -0 "$trial_pid" 2>/dev/null && printf '\n' >&9 2>/dev/null
+            exec 9>&-
+            wait "$trial_pid"
+            exit 1
+          fi
+
+          echo "试装日志："
+          cat "$log"
+          echo "临时实例地址：$url"
+
+          echo "登录：HTTP $(curl -s --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' -c "$cookies" "${url}api/login")"
+          status_body="$(curl -s --max-time 20 -b "$cookies" "${url}api/status")"
+          printf '%s' "$status_body" | node --input-type=module -e '
+            let raw = "";
+            for await (const chunk of process.stdin) raw += chunk;
+            const status = JSON.parse(raw);
+            const plugin = (status.plugins ?? []).find(p => p.id === "qqbot");
+            const found = (status.pluginPages ?? []).find(p => p.owner === "qqbot");
+            console.log("插件记录：" + JSON.stringify(plugin && { id: plugin.id, version: plugin.version, status: plugin.status, enabled: plugin.enabled }));
+            console.log("页面记录：" + JSON.stringify(found ?? null));
+            const ok = plugin?.status === "active" && plugin?.version === "0.0.5" && plugin?.enabled === true &&
+              found?.path === "/plugins/qqbot/settings" && found?.settings === true;
+            process.exit(ok ? 0 : 1);
+          ' || checks=1
+
+          page_code="$(curl -s --max-time 20 -o "$page" -w '%{http_code}' -b "$cookies" "${url}plugins/qqbot/settings")"
+          echo "设置页：HTTP $page_code，$(grep -o '<title>[^<]*</title>' "$page" | head -1)"
+          if [ "$page_code" != "200" ] || ! grep -q '<title>QQ 官方机器人</title>' "$page"; then
+            echo "::error::设置页没有按预期打开"; checks=1
+          fi
+
+          # 回车让试装工具自己关闭实例并清理临时目录。
+          kill -0 "$trial_pid" 2>/dev/null && printf '\n' >&9 2>/dev/null
+          exec 9>&-
+          wait "$trial_pid"
+          trial_rc=$?
+          echo "试装工具退出码：$trial_rc"
+          [ "$trial_rc" = "0" ] || checks=1
+          [ "$checks" = "0" ] || exit 1
 
   package:
     name: 打包预演
