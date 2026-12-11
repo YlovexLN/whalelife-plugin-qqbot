@@ -138,6 +138,131 @@ test("分段失败后未完成的投递可被列出，重新进入时只补发�
   assert.equal((await h2.bot.pendingDeliveries()).length, 0);
 });
 
+
+/** 插话用假宿主：可控的 openTurn / append / receive 调用记录。 */
+function interjectHarness(raw: Record<string, unknown> = {}, behavior: { append?: any; hasOpenTurn?: boolean } = {}) {
+  const clock = fakeTimers();
+  const sockets: FakeSocket[] = [];
+  const calls = { open: [] as string[], append: [] as string[], receive: [] as string[] };
+  const pending: Array<() => void> = [];
+  const { fetch } = jsonFetch((url) => {
+    if (url.endsWith('/app/getAppAccessToken')) return { body: { access_token: 'T', expires_in: '7200' } };
+    if (url.includes('/gateway/bot')) return { body: { url: 'wss://example/ws', shards: 1 } };
+    return { body: { id: 'MSG', timestamp: 'now' } };
+  });
+  const handle: any = {
+    dispose() {},
+    receive: async (message: any) => { calls.receive.push(message.messageId); return { status: 'accepted' }; },
+  };
+  if (behavior.hasOpenTurn !== false) handle.openTurn = async (message: any) => {
+    calls.open.push(message.messageId);
+    const done = new Promise<void>((resolve) => { pending.push(resolve); });
+    return {
+      id: 'turn' + calls.open.length,
+      append: async (next: any) => {
+        calls.append.push(next.messageId);
+        const custom = behavior.append;
+        if (typeof custom === 'function') return custom(next);
+        if (custom) return custom;
+        return { status: 'accepted', messageId: next.messageId };
+      },
+      closeInput: async () => {},
+      result: () => done.then(() => ({ status: 'sent' })),
+    };
+  };
+  const bot = new Bot({
+    settings: sanitize({ appId: 'APP1', appSecret: 'SECRET', ...raw }),
+    save: async () => {},
+    channels: { register: () => handle } as any,
+    logger,
+    fetch,
+    makeSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
+    timers: clock.timers,
+    now: clock.now,
+  });
+  const finishAll = () => { for (const resolve of pending.splice(0)) resolve(); };
+  return { bot, sockets, calls, finishAll };
+}
+
+async function ready(h: { bot: Bot; sockets: FakeSocket[] }) {
+  await h.bot.start();
+  await flush();
+  const socket = h.sockets[0];
+  socket.open();
+  socket.server({ op: 10, d: { heartbeat_interval: 30000 } });
+  await flush();
+  socket.server({ op: 0, s: 1, t: 'READY', d: { session_id: 'S1' } });
+  await flush();
+  return socket;
+}
+
+async function say(socket: FakeSocket, id: string, text: string, seq: number) {
+  socket.server({ op: 0, s: seq, t: 'C2C_MESSAGE_CREATE', d: { id, content: text, author: { user_openid: 'U1' } } });
+  await flush();
+  await flush();
+}
+
+test('开启插话后，本轮未结束时的补充并进同一轮', async (t) => {
+  const h = interjectHarness({ interject: true });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.open, ['M1']);
+  assert.deepEqual(h.calls.append, ['M2']);
+  assert.deepEqual(h.calls.receive, []);
+});
+
+test('关闭插话时两条消息各走各的 receive', async (t) => {
+  const h = interjectHarness({ interject: false });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.open, []);
+  assert.deepEqual(h.calls.append, []);
+  assert.deepEqual(h.calls.receive, ['M1', 'M2']);
+});
+
+test('插话被宿主判为 closed 时改开新一轮', async (t) => {
+  const h = interjectHarness({ interject: true }, { append: { status: 'closed', messageId: 'M2' } });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.open, ['M1', 'M2']);
+});
+
+test('插话抛错（例如换了发言人）时改开新一轮', async (t) => {
+  const h = interjectHarness({ interject: true }, { append: () => { throw new Error('追加输入必须来自同一渠道对象和发送者'); } });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.open, ['M1', 'M2']);
+});
+
+test('本轮结束后再来的消息开新一轮', async (t) => {
+  const h = interjectHarness({ interject: true });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  h.finishAll();
+  await flush();
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.open, ['M1', 'M2']);
+  assert.deepEqual(h.calls.append, []);
+});
+
+test('宿主没有 openTurn 时退回 receive', async (t) => {
+  const h = interjectHarness({ interject: true }, { hasOpenTurn: false });
+  t.after(() => h.bot.stop());
+  const socket = await ready(h);
+  await say(socket, 'M1', '今天好冷', 2);
+  await say(socket, 'M2', '多穿点', 3);
+  assert.deepEqual(h.calls.receive, ['M1', 'M2']);
+  assert.deepEqual(h.calls.open, []);
+});
 test("不注入 fetch 时图片下载回落到全局 fetch", async (t) => {
   const globals = globalThis as any;
   const previousFetch = globals.fetch;

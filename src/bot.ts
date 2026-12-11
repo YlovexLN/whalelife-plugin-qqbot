@@ -20,9 +20,18 @@ type Logger = {
   error(message: string, detail?: unknown): void;
 };
 
+export type TurnHandle = {
+  id?: string;
+  append(message: any): Promise<{ status: "accepted" | "duplicate" | "closed" | "full" | "cancelled"; messageId: string }>;
+  closeInput(): Promise<void>;
+  result(): Promise<unknown>;
+};
+
 type Handle = {
   dispose(): void;
   receive(message: any, options?: { signal?: AbortSignal }): Promise<unknown>;
+  /** 宿主支持插话时提供：开一轮并允许后续补充并进同一轮。 */
+  openTurn?(message: any, options?: { signal?: AbortSignal }): Promise<TurnHandle>;
 };
 
 type Registration = {
@@ -97,6 +106,8 @@ export class Bot {
   #gatewayStatus: GatewayStatus = "idle";
   #gatewayDetail = "";
   #ledger: DeliveryLedgers | undefined;
+  /** 每个会话在途的一轮；有它才能把补充并进同一轮，而不是排队到下一轮。 */
+  #turns = new Map<string, { opening: Promise<TurnHandle>; live: boolean }>();
 
   constructor(options: BotOptions) {
     this.#options = options;
@@ -121,9 +132,7 @@ export class Bot {
     });
     this.#inbound = new Inbound({
       settings: () => this.#settings,
-      receive: async (message, receiveOptions) => this.#handle
-        ? await this.#handle.receive(message, receiveOptions)
-        : undefined,
+      receive: async (message, receiveOptions) => await this.#dispatch(message, receiveOptions),
       peerOf: (incoming) => incoming.kind === "direct"
         ? directPeer(incoming.userId)
         : this.#settings.groupSession === "group"
@@ -167,6 +176,7 @@ export class Bot {
   }
 
   #register() {
+    this.#closeTurns();
     try { this.#handle?.dispose(); } catch { /* 已释放 */ }
     this.#handle = null;
     const adapter: Registration = {
@@ -275,7 +285,73 @@ export class Bot {
     };
   }
 
+  /**
+   * 入站分发：开启了插话且本轮还在途时，把补充并进当前轮；
+   * 否则照旧开一轮或交给宿主的 receive。
+   */
+  async #dispatch(message: any, options?: { signal?: AbortSignal }): Promise<unknown> {
+    const handle = this.#handle;
+    if (!handle) return undefined;
+    const peer = typeof message?.peer === "string" ? message.peer : "";
+    if (!this.#settings.interject || !handle.openTurn || !peer) return await handle.receive(message, options);
+    const running = this.#turns.get(peer);
+    if (running?.live) {
+      try {
+        const turn = await running.opening;
+        const appended = await turn.append(message);
+        if (appended.status === "accepted" || appended.status === "duplicate") {
+          this.#options.logger.info("插话：已并入当前轮", { peer: peer.slice(0, 16), status: appended.status });
+          return appended;
+        }
+        this.#options.logger.info("插话未生效，改开新一轮", { peer: peer.slice(0, 16), status: appended.status });
+      } catch (error: any) {
+        // 例如群聊里换了发言人：宿主只允许同一发送者补充，这里退回新一轮。
+        this.#options.logger.info("插话失败，改开新一轮", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
+      }
+    }
+    return await this.#openTurn(peer, message, options);
+  }
+
+  async #openTurn(peer: string, message: any, options?: { signal?: AbortSignal }): Promise<unknown> {
+    const handle = this.#handle;
+    if (!handle?.openTurn) return await handle?.receive(message, options);
+    let entry: { opening: Promise<TurnHandle>; live: boolean };
+    try {
+      // 先登记在途轮，紧接着的补充才能等到同一个轮句柄。
+      const opening = handle.openTurn(message, options);
+      entry = { opening, live: true };
+      this.#turns.set(peer, entry);
+      const turn = await opening;
+      // 轮结束后清表，下一条消息才会开新的一轮。
+      void turn.result().catch((error: any) => {
+        this.#options.logger.info("插话轮结束（带错误）", { peer: peer.slice(0, 16), error: String(error?.message ?? error) });
+      }).finally(() => { this.#forgetTurn(peer, entry); });
+      return turn;
+    } catch (error) {
+      const current = this.#turns.get(peer);
+      if (current) this.#forgetTurn(peer, current);
+      this.#options.logger.info("开轮失败，退回宿主 receive", { peer: peer.slice(0, 16), error: String((error as any)?.message ?? error) });
+      return await handle.receive(message, options);
+    }
+  }
+
+  #forgetTurn(peer: string, entry: { opening: Promise<TurnHandle>; live: boolean }) {
+    entry.live = false;
+    if (this.#turns.get(peer) === entry) this.#turns.delete(peer);
+  }
+
+  /** 停用或重建渠道前先关掉输入，避免残留的轮继续接纳补充。 */
+  #closeTurns() {
+    for (const [peer, entry] of this.#turns) {
+      void entry.opening
+        .then((turn) => turn.closeInput())
+        .catch(() => undefined);
+      this.#turns.delete(peer);
+    }
+  }
+
   stop(): void {
+    this.#closeTurns();
     this.#stopGateway();
     try { this.#handle?.dispose(); } catch { /* 已释放 */ }
     this.#handle = null;

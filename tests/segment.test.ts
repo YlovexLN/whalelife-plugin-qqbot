@@ -123,6 +123,11 @@ test("段落内部仍然遵守单段上限", () => {
   assert.equal(segments[segments.length - 1].trim(), "另一段");
 });
 
+test("插话默认关闭，可显式开启", () => {
+  assert.equal(sanitize({}).interject, false);
+  assert.equal(sanitize({ interject: true }).interject, true);
+});
+
 test("空行分段默认开启，可显式关闭", () => {
   const defaults = sanitize({});
   assert.equal(defaults.segmentParagraphs, true);

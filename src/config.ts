@@ -25,6 +25,8 @@ export type Settings = {
   groupSession: GroupSession;
   /** 被动回复窗口过期或次数用尽后，是否改发主动消息。 */
   allowActiveMessage: boolean;
+  /** 机器人还在回复时收到的补充，是否并进当前轮（插话），而不是排队到下一轮。 */
+  interject: boolean;
   /** 单条发出的最大字符数（平台硬上限），超长按段落切分发送。 */
   maxChars: number;
   /** 是否把一条完整回复拆成多条消息依次发送；关闭时保持单条行为。 */
@@ -64,6 +66,7 @@ export const DEFAULTS: Settings = {
   group: true,
   groupSession: "member",
   allowActiveMessage: false,
+  interject: false,
   maxChars: 1800,
   segmentEnabled: false,
   segmentDirect: true,
@@ -121,6 +124,7 @@ export function sanitize(raw: unknown): Settings {
     group: flag(source.group, DEFAULTS.group),
     groupSession: groupSession === "group" ? "group" : "member",
     allowActiveMessage: flag(source.allowActiveMessage, DEFAULTS.allowActiveMessage),
+    interject: flag(source.interject, DEFAULTS.interject),
     maxChars: whole(source.maxChars, DEFAULTS.maxChars, 100, 5000),
     segmentEnabled: flag(source.segmentEnabled, DEFAULTS.segmentEnabled),
     segmentDirect: flag(source.segmentDirect, DEFAULTS.segmentDirect),
