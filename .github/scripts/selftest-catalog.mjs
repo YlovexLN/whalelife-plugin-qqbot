@@ -42,12 +42,20 @@ const catalog = source
 const entry = catalog.community?.find((item) => item.id === id);
 if (!entry) throw Error("公开目录里没有 " + id + " 条目");
 
-const existing = entry.verifiedReleases.filter((r) => r.platform !== "any" && r.arch !== "any");
-const base = existing[0];
+const perPlatform = entry.verifiedReleases.filter((r) => r.platform !== "any" && r.arch !== "any");
+const base = perPlatform[0];
 if (!base) throw Error(id + " 没有可复制的逐平台记录");
 
-const previousVersion = base.version;
-const platforms = [...new Map(existing.map((r) => [r.platform + "/" + r.arch, { platform: r.platform, arch: r.arch }])).values()];
+// 候选版本可能已经在公开目录里（重测已发布版本时），这些记录不能当作升级起点，
+// 否则同一版本每个平台会出现两次，校验器判「同版本的平台匹配重复」。
+const previousRecords = perPlatform.filter((r) => r.version !== version);
+const rank = (v) => v.split(".").map(Number);
+const previousVersion = previousRecords.map((r) => r.version).sort((a, b) => {
+  const x = rank(a), y = rank(b);
+  for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}).pop() ?? "";
+const platforms = [...new Map(perPlatform.map((r) => [r.platform + "/" + r.arch, { platform: r.platform, arch: r.arch }])).values()];
 const candidate = platforms.map((p) => ({
   ...base,
   version,
@@ -66,6 +74,6 @@ const clone = (records) => {
 };
 
 writeFileSync(outFresh, JSON.stringify(clone(candidate), null, 2) + "\n");
-writeFileSync(outUpgrade, JSON.stringify(clone([...existing, ...candidate]), null, 2) + "\n");
+writeFileSync(outUpgrade, JSON.stringify(clone([...previousRecords, ...candidate]), null, 2) + "\n");
 console.log("草稿目录：" + outFresh + " / " + outUpgrade);
-console.log("旧版 " + previousVersion + "（" + platforms.length + " 平台）→ 候选 " + version + "（" + platforms.length + " 平台）");
+console.log("旧版 " + (previousVersion || "（目录里没有其它版本，跳过升级检查）") + "（" + platforms.length + " 平台）→ 候选 " + version + "（" + platforms.length + " 平台）");
