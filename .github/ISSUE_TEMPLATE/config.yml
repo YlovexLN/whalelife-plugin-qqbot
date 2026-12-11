@@ -1,0 +1,12 @@
+# 关闭空白 issue，引导到结构化表单与已有文档。
+blank_issues_enabled: false
+contact_links:
+  - name: 安装与配置说明
+    url: https://github.com/YlovexLN/whalelife-plugin-qqbot#readme
+    about: 安装步骤、配置项、QQ 开放平台的准备工作都写在 README
+  - name: 已发布版本与更新日志
+    url: https://github.com/YlovexLN/whalelife-plugin-qqbot/releases
+    about: 每个版本的安装包、字节数、SHA-256 与按提交生成的更新日志
+  - name: 源码与插件契约
+    url: https://github.com/iinukami/whalelife/blob/main/architecture/PLUGINS.md
+    about: 二次开发前先看主仓的插件契约与授权边界

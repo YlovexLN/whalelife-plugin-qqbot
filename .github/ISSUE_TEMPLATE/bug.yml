@@ -1,0 +1,104 @@
+name: 问题反馈
+description: 插件行为不对、报错、连不上网关、消息发不出去
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前先看 README 的「故障排查」和「能力与限制」，不少现象有明确原因（比如没有群/C2C 权限时网关会直接以 4013/4014 断开）。
+
+        > **不要贴 AppSecret**，也不要贴完整的 `data/config.json`。AppID、openid 这类信息能打码就打码；怀疑密钥泄漏请直接去 QQ 开放平台重置。
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已读 README 的「故障排查」与「能力与限制」
+          required: true
+        - label: 内容里不含 AppSecret、token、完整 openid 等敏感信息
+          required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 设置页上显示的版本，或 `plugin.yaml` 里的 `version`
+      placeholder: 0.0.6
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: 宿主版本与部署方式
+      placeholder: 0.1.15 · Docker
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows（win32/x64）
+        - Linux x64
+        - Linux arm64
+        - Docker（x64 镜像）
+        - Docker（arm64 镜像）
+        - 其它
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的环节
+      options:
+        - 连接网关 / 鉴权
+        - 接收消息
+        - 发送消息
+        - 分段发送
+        - 插话与合并窗口
+        - 设置页
+        - 安装 / 升级
+        - 其它
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 现象与预期
+      description: 实际发生了什么，你期望是什么
+      placeholder: |
+        实际：
+        期望：
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 在设置页填入 AppID / AppSecret
+        2. 保存后点「测试连接」
+        3. …
+    validations:
+      required: true
+
+  - type: input
+    id: error
+    attributes:
+      label: 错误码或错误原文
+      description: 如 4013、4014、4914、4915、100016、100007，或设置页/日志里的原话
+      placeholder: "4014：没有订阅该事件的权限"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 只贴相关片段，记得先去掉敏感信息
+      render: text

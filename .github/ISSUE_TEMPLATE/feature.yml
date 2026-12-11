@@ -1,0 +1,56 @@
+name: 功能建议
+description: 想要的新能力，或希望改动现有行为
+title: "[建议] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先看 README 的「能力与限制」：频道（guild）消息、好友/群成员列表、本地文件分片上传这些是当前明确不做的范围，另外有一部分是 QQ 开放平台本身的限制。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述场景，而不是直接给方案
+      placeholder: 群里人多的时候，机器人回得太长会被截断，我希望…
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的行为
+      validations:
+        required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 例如现有的分段发送、白名单、工具调用能不能拼出来
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及的部分
+      options:
+        - 接收消息
+        - 发送与分段
+        - 插话
+        - 会话与记忆
+        - 设置页
+        - 工具
+        - 对外服务
+        - 安装与发布
+        - 其它
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已确认这条不在 README「能力与限制」列出的暂不支持范围内
+          required: true
