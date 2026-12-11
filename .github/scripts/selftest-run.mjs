@@ -17,12 +17,13 @@ const argOf = (name, fallback) => {
   return index > 0 ? process.argv[index + 1] : fallback;
 };
 const mainDir = resolve(argOf("whalelife", "whalelife"));
-const freshCatalog = argOf("fresh");
-const upgradeCatalog = argOf("upgrade");
+// 先转绝对路径：后面会 chdir 进临时实例，相对路径就失效了。
+const freshCatalog = resolve(argOf("fresh"));
+const upgradeCatalog = argOf("upgrade") ? resolve(argOf("upgrade")) : "";
 const id = argOf("id", "qqbot");
 const version = argOf("version");
 const previous = argOf("previous", "");
-const reportPath = argOf("report", "selftest-report.json");
+const reportPath = resolve(argOf("report", "selftest-report.json"));
 const withUpgrade = argOf("upgrade-run", "true") !== "false";
 if (!freshCatalog || !version) throw Error("用法：node selftest-run.mjs --fresh <草稿> [--upgrade <草稿>] --version <版本> [--previous <旧版>] [--report <路径>]");
 
