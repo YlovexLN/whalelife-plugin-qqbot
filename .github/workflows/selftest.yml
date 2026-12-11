@@ -1,0 +1,103 @@
+# Copyright (c) 2026 iinukami and contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 投稿前自测：核对正式附件、从零安装、走一遍用户流程、验证升级。
+# 三个平台（linux/x64、linux/arm64、win32/x64）跑同一份脚本，不使用作者本机。
+name: 投稿前自测
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 待测版本（plugin.yaml 里的版本）
+        required: true
+      asset_url:
+        description: .wlpkg.gz 附件直链（留空则使用 v<版本> 的 Release 附件）
+        required: false
+        default: ""
+      previous_version:
+        description: 升级检查的起始版本（商店当前已审核版本）
+        required: false
+        default: "0.0.5"
+      run_upgrade:
+        description: 是否执行升级检查
+        type: boolean
+        default: true
+      whalelife_ref:
+        description: 主仓引用（tag 或 commit）
+        required: false
+        default: v0.1.15
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ inputs.version }}
+  cancel-in-progress: true
+
+env:
+  WHALELIFE_REF: ${{ inputs.whalelife_ref }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  selftest:
+    name: 自测（${{ matrix.name }}）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+          - name: linux-arm64
+            os: ubuntu-24.04-arm
+          - name: win32-x64
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 检出主仓（试装工具来源）
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife whalelife
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 安装主仓运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: 解析附件地址
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="${{ inputs.asset_url }}"
+          if [ -z "$url" ]; then
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/download/v${{ inputs.version }}/qqbot-${{ inputs.version }}.wlpkg.gz"
+          fi
+          echo "ASSET_URL=$url" >> "$GITHUB_ENV"
+
+      - name: 核对正式附件
+        run: node .github/scripts/selftest-asset.mjs --url "$ASSET_URL" --version "${{ inputs.version }}" --out asset.json
+
+      - name: 生成草稿目录
+        run: node .github/scripts/selftest-catalog.mjs --version "${{ inputs.version }}" --asset-json asset.json --fresh catalog-fresh.json --upgrade catalog-upgrade.json
+
+      - name: 从零安装与用户流程
+        run: node .github/scripts/selftest-run.mjs --whalelife whalelife --fresh catalog-fresh.json --upgrade catalog-upgrade.json --version "${{ inputs.version }}" --previous "${{ inputs.previous_version }}" --upgrade-run "${{ inputs.run_upgrade }}" --report "selftest-${{ matrix.name }}.json" --host-ref "$WHALELIFE_REF"
+
+      - name: 上传自测报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-${{ matrix.name }}
+          path: |
+            selftest-${{ matrix.name }}.json
+            asset.json
+          if-no-files-found: warn
+          retention-days: 14

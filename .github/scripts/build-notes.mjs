@@ -22,5 +22,6 @@ const lines = [
   "- 适用 WhaleLife：" + b + "apiVersion 1.x" + b + "（本包使用主仓 " + b + (e.WHALELIFE_REF || "") + b + " 打包）",
   "- 系统 / 架构：" + b + "any" + b + " / " + b + "any" + b + "（纯 Node 内置能力，无原生依赖）",
   "- 必需插件：无（只依赖宿主 " + b + "web" + b + "、" + b + "channels" + b + " 服务）",
+  "- 已测环境：" + b + "linux/x64" + b + "、" + b + "linux/arm64" + b + "、" + b + "win32/x64" + b + "（GitHub 托管 runner）",
 ];
 console.log(lines.join("\n"));
