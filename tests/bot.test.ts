@@ -238,7 +238,7 @@ test('合并窗口为 0 时立即开轮', async (t) => {
 });
 
 test('窗口内继续发消息会顺延窗口', async (t) => {
-  const h = interjectHarness({ interject: true });
+  const h = interjectHarness({ interject: true, interjectWindowMs: 600 });
   t.after(() => h.bot.stop());
   const socket = await ready(h);
   await say(socket, 'M1', '今天好冷', 2);

@@ -126,7 +126,7 @@ test("段落内部仍然遵守单段上限", () => {
 test("插话默认关闭，可显式开启，合并窗口有上下限", () => {
   assert.equal(sanitize({}).interject, false);
   assert.equal(sanitize({ interject: true }).interject, true);
-  assert.equal(sanitize({}).interjectWindowMs, 600);
+  assert.equal(sanitize({}).interjectWindowMs, 250);
   assert.equal(sanitize({ interjectWindowMs: 0 }).interjectWindowMs, 0);
   assert.equal(sanitize({ interjectWindowMs: 99999 }).interjectWindowMs, 3000);
   assert.equal(sanitize({ interjectWindowMs: -5 }).interjectWindowMs, 0);

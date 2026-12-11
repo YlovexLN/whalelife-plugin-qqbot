@@ -73,7 +73,7 @@ export const DEFAULTS: Settings = {
   groupSession: "member",
   allowActiveMessage: false,
   interject: false,
-  interjectWindowMs: 600,
+  interjectWindowMs: 250,
   maxChars: 1800,
   segmentEnabled: false,
   segmentDirect: true,
