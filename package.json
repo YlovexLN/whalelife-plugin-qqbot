@@ -1,6 +1,6 @@
 {
   "name": "whalelife-plugin-qqbot",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "private": true,
   "type": "module",
   "description": "WhaleLife 插件：QQ 开放平台官方机器人（Bot API v2），Windows 与 Linux 通用",

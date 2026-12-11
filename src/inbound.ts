@@ -59,10 +59,15 @@ export class Inbound {
       this.#options.logger?.info("忽略不在群白名单内的消息", { group: incoming.groupId.slice(0, 8) });
       return false;
     }
+    const images = await this.#images(incoming);
+    // 宿主只接受「有正文」或「有图片」的消息；两者都没有时直接交给宿主会被拒绝。
+    if (!incoming.text.trim() && images.length === 0) {
+      this.#options.logger?.warn("消息没有可用正文或图片，已忽略", { eventId: incoming.eventId });
+      return false;
+    }
     this.#options.onEvent?.(incoming);
     const peer = this.#options.peerOf(incoming);
     this.#options.noteIncoming?.(peer, incoming.eventId);
-    const images = await this.#images(incoming);
     await this.#options.receive({
       peer,
       sender: incoming.userId,

@@ -137,3 +137,71 @@ test("分段失败后未完成的投递可被列出，重新进入时只补发�
   assert.equal(h2.bot.status().lastDelivery!.status, "sent");
   assert.equal((await h2.bot.pendingDeliveries()).length, 0);
 });
+
+test("不注入 fetch 时图片下载回落到全局 fetch", async (t) => {
+  const globals = globalThis as any;
+  const previousFetch = globals.fetch;
+  const clock = fakeTimers();
+  const received: any[] = [];
+  const sockets: FakeSocket[] = [];
+  const bytes = new Uint8Array(32);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const imageUrl = "https://cdn.example.test/b.png";
+  const mediaCalls: string[] = [];
+
+  const response = (body: unknown) => ({
+    status: 200, ok: true, headers: { get: () => null },
+    text: async () => JSON.stringify(body), json: async () => body,
+    arrayBuffer: async () => new ArrayBuffer(0),
+  });
+  globals.fetch = async (url: string) => {
+    const target = String(url);
+    if (target.endsWith("/app/getAppAccessToken")) return response({ access_token: "T", expires_in: "7200" });
+    if (target.includes("/gateway/bot")) return response({ url: "wss://gateway.example.test/ws", shards: 1 });
+    mediaCalls.push(target);
+    return {
+      status: 200, ok: true,
+      headers: { get: (name: string) => (name === "content-length" ? String(bytes.byteLength) : null) },
+      text: async () => "", json: async () => ({}),
+      arrayBuffer: async () => bytes.slice().buffer,
+    };
+  };
+
+  const bot = new Bot({
+    settings: sanitize({ appId: "APP1", appSecret: "SECRET" }),
+    save: async () => {},
+    channels: {
+      register() {
+        return { dispose() {}, receive: async (message: any) => { received.push(message); return { status: "accepted" }; } };
+      },
+    } as any,
+    logger,
+    makeSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket; },
+    timers: clock.timers,
+    now: clock.now,
+  });
+  t.after(() => {
+    bot.stop();
+    globals.fetch = previousFetch;
+  });
+
+  await bot.start();
+  await flush();
+  const socket = sockets[0];
+  socket.open();
+  socket.server({ op: 10, d: { heartbeat_interval: 30000 } });
+  await flush();
+  socket.server({ op: 0, s: 1, t: "READY", d: { session_id: "S1" } });
+  await flush();
+  socket.server({ op: 0, s: 2, t: "C2C_MESSAGE_CREATE", d: {
+    id: "M20", content: "看图", author: { user_openid: "U1" },
+    attachments: [{ url: imageUrl, content_type: "image/png" }],
+  } });
+  await flush();
+  await flush();
+
+  assert.equal(received.length, 1);
+  assert.equal(received[0].images.length, 1);
+  assert.equal(received[0].images[0].mimeType, "image/png");
+  assert.deepEqual(mediaCalls, [imageUrl]);
+});

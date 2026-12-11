@@ -85,18 +85,27 @@ test("图片按魔数识别并传给主干", async () => {
   assert.equal(h.received[0].images[0].mimeType, "image/png");
 });
 
-test("超过 4 MiB 或不是 PNG/JPEG/WebP 的图片被丢弃", async () => {
+test("超过 4 MiB 或不是 PNG/JPEG/WebP 的纯图片消息不交给主干", async () => {
   const tooBig = harness({ image: png(IMAGE_LIMIT_BYTES + 1) });
-  await tooBig.inbound.accept("C2C_MESSAGE_CREATE", {
+  assert.equal(await tooBig.inbound.accept("C2C_MESSAGE_CREATE", {
     id: "M9", content: "", author: { user_openid: "U1" }, attachments: [{ url: "https://x/a.png", content_type: "image/png" }],
-  });
-  assert.equal(tooBig.received[0].images, undefined);
+  }), false);
+  assert.equal(tooBig.received.length, 0);
 
   const gif = harness({ image: new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]) });
-  await gif.inbound.accept("C2C_MESSAGE_CREATE", {
+  assert.equal(await gif.inbound.accept("C2C_MESSAGE_CREATE", {
     id: "M10", content: "", author: { user_openid: "U1" }, attachments: [{ url: "https://x/a.gif", content_type: "image/gif" }],
-  });
-  assert.equal(gif.received[0].images, undefined);
+  }), false);
+  assert.equal(gif.received.length, 0);
+});
+
+test("附件被丢弃但正文存在时照常交给主干", async () => {
+  const h = harness({ image: new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]) });
+  assert.equal(await h.inbound.accept("C2C_MESSAGE_CREATE", {
+    id: "M11", content: "看这个", author: { user_openid: "U1" }, attachments: [{ url: "https://x/a.gif", content_type: "image/gif" }],
+  }), true);
+  assert.equal(h.received[0].images, undefined);
+  assert.equal(h.received[0].text, "看这个");
 });
 
 test("魔数识别三种允许的格式", () => {

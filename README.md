@@ -4,7 +4,7 @@
 单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.0.3
+- 版本：0.0.4
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -15,14 +15,14 @@ TypeScript 由 Node 直接剥离类型执行，因此在 Windows 与 Linux 上�
 
 | 平台 | 实测环境 | 结果 |
 | --- | --- | --- |
-| Windows | Node v26.13.1 / win32 x64 | `node --test` 66/66 通过 |
-| Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 66/66 通过 |
+| Windows | Node v26.13.1 / win32 x64 | `node --test` 90/90 通过 |
+| Linux | Node v24.24.0 / linux x64（Alpine 容器） | `node --test` 66/66 通过（0.0.3 时验证） |
 
 宿主运行时要求 Node 24 及以上（全局 `WebSocket` 自 Node 22 起提供）。
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.0.3.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
+1. 在控制台「插件」页安装发行包 `qqbot-0.0.4.wlpkg.gz`（或在本地开发时把本目录放到宿主的 `plugins/qqbot/`）。
 2. 打开插件设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认能拿到 `READY`；页面上会显示连接状态与最近事件。
 
@@ -118,6 +118,7 @@ await ctx.get("qqbot").resumeDelivery(deliveryId); // 显式续发，只补未�
 2. **主动消息频控**：单聊 10qps/20qpm（未认证 5qps/30qpm），每用户每天 1000 条；群 60qpm（未认证 30qpm），每群每天 1000 条。
    用户也可以在自己的 QQ 里关闭「允许主动发送」，关闭后主动消息一律失败。
 3. **入站图片**：只接受 PNG/JPEG/WebP，单张 ≤4 MiB、单轮 ≤16 张（与主干渠道契约一致）；GIF、语音转写不做。
+   附件下载走全局 `fetch`；下载失败、超限或格式不支持且正文为空时，整条消息会被忽略并记日志，不会以空正文交给主干。
 4. **出站富媒体**：只支持公网可访问 URL 的整文件上传；本地文件的分片上传未实现。
 5. **不覆盖频道（guild）**：频道子频道消息、频道私信、Markdown/键盘/按钮卡片不在本期范围。
 6. **无法读取好友/群成员列表**，也不能主动加好友；这与 OneBot 版 `qq` 插件能力不同，两者不能同时接同一个 QQ 号。
@@ -139,7 +140,7 @@ await ctx.get("qqbot").resumeDelivery(deliveryId); // 显式续发，只补未�
 ## 开发与测试
 
 ```bash
-node --test --test-concurrency=1 tests/*.test.ts   # 66 个用例，全部使用假 fetch / 假 WebSocket / 假平台，不联网
+node --test --test-concurrency=1 tests/*.test.ts   # 90 个用例，全部使用假 fetch / 假 WebSocket / 假平台，不联网
 ```
 
 代码结构：
@@ -168,8 +169,8 @@ src/tools.ts      模型工具
 2. 打同版本标签并推送：
 
    ```sh
-   git tag -a v0.0.3 -m "qqbot 0.0.3"
-   git push origin v0.0.3
+   git tag -a v0.0.4 -m "qqbot 0.0.4"
+   git push origin v0.0.4
    ```
 
 3. `发布插件包`工作流会核对标签与 `plugin.yaml` 版本一致、跑测试和类型检查、生成 `.wlpkg.gz`、解包自检，再创建正式 Release 并附上安装包、字节数与 SHA-256。
@@ -192,7 +193,7 @@ bash .github/scripts/build-package.sh . /tmp/qqbot-dist v0.1.15
 也可以在已检出的主仓里直接执行 `node tools/build-community-package.mjs ../whalelife-plugin-qqbot ../release-out`。
 
 - 输出目录必须在**插件目录之外**，落在插件目录内打包器会报「请选择插件目录以外的输出位置」。
-- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.3.wlpkg.gz`。
+- 文件名由插件 ID 与 `plugin.yaml` 的版本决定，例如 `qqbot-0.0.4.wlpkg.gz`。
 - 只有与 `plugin.yaml` 版本一致的**正式** Release 才挂这个附件；投稿与复审按主仓 `market/community-packages.md` 走。
 - `.github/` 不会进发行包（打包器排除点号开头的路径），`README.md`、`AGENTS.md`、`tests/` 则会进包，所以文档改动只随**下一个版本**生效，已发布的附件不重发。
 

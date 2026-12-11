@@ -294,7 +294,8 @@ export class Bot {
   }
 
   async #download(url: string, signal?: AbortSignal): Promise<Uint8Array | null> {
-    const fetcher = this.#options.fetch;
+    // 与 TokenSource / Api 同一回落规则：生产入口不注入 fetch，默认走全局实现。
+    const fetcher = this.#options.fetch ?? (globalThis.fetch as unknown as BinaryFetch | undefined);
     if (!fetcher) return null;
     const response = await fetcher(url, signal ? { signal } : {});
     const declared = Number(response.headers?.get?.("content-length") ?? 0);
