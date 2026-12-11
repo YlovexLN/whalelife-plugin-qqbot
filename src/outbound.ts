@@ -208,14 +208,19 @@ export class Outbound {
     const segmented = options?.segment === false
       ? false
       : settings.segmentEnabled && (target.kind === "direct" ? settings.segmentDirect : settings.segmentGroup);
-    const chunks = segmented
-      ? segmentText({
-        text,
-        maxChars: Math.min(settings.segmentMaxChars, settings.maxChars),
-        minChars: settings.segmentMinChars,
-        delimiters: settings.segmentDelimiters,
-      })
+    const splitOptions = {
+      text,
+      maxChars: Math.min(settings.segmentMaxChars, settings.maxChars),
+      minChars: settings.segmentMinChars,
+      delimiters: settings.segmentDelimiters,
+    };
+    let chunks = segmented
+      ? segmentText({ ...splitOptions, paragraphs: settings.segmentParagraphs })
       : splitText(text, settings.maxChars);
+    // 空行分段可能让段数超过上限；先退回按长度分段，避免整条回复发不出去。
+    if (segmented && chunks.length > settings.segmentMaxParts && settings.segmentParagraphs) {
+      chunks = segmentText({ ...splitOptions, paragraphs: false });
+    }
     if (segmented && chunks.length > settings.segmentMaxParts) {
       throw new Error("分段后共 " + chunks.length + " 条，超过上限 " + settings.segmentMaxParts + " 条，没有发送任何内容；请提高单段字符数、调整分段规则，或在设置里放宽上限");
     }

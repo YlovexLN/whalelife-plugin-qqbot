@@ -38,6 +38,8 @@ export type Settings = {
   segmentMinChars: number;
   /** 额外的分段标点，按字符处理，正则元字符只当普通字符。 */
   segmentDelimiters: string;
+  /** 空行（连续两个换行）强制分段：一段回复里的多段文字会拆成多条消息。 */
+  segmentParagraphs: boolean;
   /** 相邻两段之间的等待毫秒数。 */
   segmentIntervalMs: number;
   /** 单次回复最多拆成几条；超过则整条不发，避免刷屏与越界。 */
@@ -69,6 +71,7 @@ export const DEFAULTS: Settings = {
   segmentMaxChars: 300,
   segmentMinChars: 40,
   segmentDelimiters: "",
+  segmentParagraphs: true,
   segmentIntervalMs: 400,
   segmentMaxParts: 8,
   deliveryRetention: 100,
@@ -125,6 +128,7 @@ export function sanitize(raw: unknown): Settings {
     segmentMaxChars: whole(source.segmentMaxChars, DEFAULTS.segmentMaxChars, 50, 5000),
     segmentMinChars: whole(source.segmentMinChars, DEFAULTS.segmentMinChars, 20, 1000),
     segmentDelimiters: text(source.segmentDelimiters, DEFAULTS.segmentDelimiters, 40).trim(),
+    segmentParagraphs: flag(source.segmentParagraphs, DEFAULTS.segmentParagraphs),
     segmentIntervalMs: whole(source.segmentIntervalMs, DEFAULTS.segmentIntervalMs, 0, 10000),
     segmentMaxParts: whole(source.segmentMaxParts, DEFAULTS.segmentMaxParts, 1, 64),
     deliveryRetention: whole(source.deliveryRetention, DEFAULTS.deliveryRetention, 10, 1000),

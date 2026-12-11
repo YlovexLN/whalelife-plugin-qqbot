@@ -156,6 +156,26 @@ test("开启分段后按自然边界逐条发送，并保留配置的间隔", as
   assert.deepEqual(h.calls.map((call) => call.body.msg_seq), [1, 2]);
 });
 
+
+test("空行分段：两段短回复会发成两条消息", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 40 } });
+  h.outbound.noteIncoming("c2c:U1", "M20");
+  const text = "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n你那边呢 吃过了没";
+  await h.outbound.send({ peer: "c2c:U1", text, replyTo: "M20" });
+  assert.equal(h.calls.length, 2);
+  assert.equal(h.calls[0].body.content, "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n");
+  assert.equal(h.calls[1].body.content, "你那边呢 吃过了没");
+  assert.deepEqual(h.calls.map((call) => call.body.msg_seq), [1, 2]);
+});
+
+test("空行分段导致段数超上限时退回按长度分段，而不是整条不发", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 1, segmentMaxParts: 2 } });
+  h.outbound.noteIncoming("c2c:U1", "M21");
+  const text = "甲\n\n乙\n\n丙";
+  await h.outbound.send({ peer: "c2c:U1", text, replyTo: "M21" });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].body.content, text);
+});
 test("关闭分段时保持原有单条发送行为", async () => {
   const h = segHarness({ settings: { segmentEnabled: false } });
   h.outbound.noteIncoming("c2c:U1", "M11");

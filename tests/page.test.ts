@@ -145,6 +145,7 @@ test("设置页包含分段配置与上次发送回执", async () => {
   assert.match(res.state.body, /id="segmentGroup"/);
   assert.match(res.state.body, /id="segmentMaxChars"/);
   assert.match(res.state.body, /id="segmentMinChars"/);
+  assert.match(res.state.body, /id="segmentParagraphs"/);
   assert.match(res.state.body, /id="segmentDelimiters"/);
   assert.match(res.state.body, /id="segmentIntervalMs"/);
   assert.match(res.state.body, /id="segmentMaxParts"/);

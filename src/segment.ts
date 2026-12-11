@@ -20,6 +20,11 @@ export type SegmentInput = {
   minChars?: number;
   /** 额外的分段标点，按字符逐个处理；正则元字符只当普通字符。 */
   delimiters?: string;
+  /**
+   * 空行（连续两个及以上换行）作为强制边界：段落一定会拆成不同消息，
+   * 且不会被 minChars 合并回去。默认开启；显式传 false 时只按容量切分。
+   */
+  paragraphs?: boolean;
 };
 
 export function delimitersOf(extra?: string): Set<string> {
@@ -69,8 +74,26 @@ export function hardSplit(text: string, limit: number): string[] {
   return pieces;
 }
 
+/**
+ * 该 token 是否以段落边界结尾：尾部连续的边界字符里含两个及以上换行。
+ * `\r\n\r\n` 这类 Windows 换行同样按一段空行处理。
+ */
+function endsParagraph(token: string, delimiters: Set<string>): boolean {
+  let newlines = 0;
+  for (let index = token.length - 1; index >= 0 && delimiters.has(token[index]); index -= 1) {
+    if (token[index] === "\n") newlines += 1;
+  }
+  return newlines >= 2;
+}
+
 /** 空白段合并到相邻段；过短的尾段并入上一段（不超上限时）。 */
-function tidy(segments: string[], minChars: number, limit: number): string[] {
+function tidy(
+  segments: string[],
+  minChars: number,
+  limit: number,
+  /** 该下标处是否为新段落起点：是则不做跨段落的尾段合并。 */
+  startsParagraph?: (index: number) => boolean,
+): string[] {
   const out = segments.slice();
   let changed = true;
   while (changed) {
@@ -88,6 +111,8 @@ function tidy(segments: string[], minChars: number, limit: number): string[] {
   while (out.length > 1) {
     const last = out[out.length - 1];
     const prev = out[out.length - 2];
+    // 段落边界是硬边界：合并回去就等于没分段。
+    if (startsParagraph?.(out.length - 1)) break;
     if (last.length >= minChars || prev.length + last.length > limit) break;
     out.splice(out.length - 2, 2, prev + last);
   }
@@ -100,21 +125,34 @@ export function segmentText(input: SegmentInput): string[] {
   if (!text.trim()) return [];
   const limit = Math.max(1, Math.floor(input.maxChars));
   const minChars = Math.min(limit, Math.max(1, Math.floor(input.minChars ?? Math.min(40, limit))));
-  const tokens = tokenize(text, delimitersOf(input.delimiters));
+  const delimiters = delimitersOf(input.delimiters);
+  const paragraphs = input.paragraphs !== false;
+  const tokens = tokenize(text, delimiters);
   const segments: string[] = [];
   let current = "";
-  const flush = () => { if (current) { segments.push(current); current = ""; } };
+  // 纯空白不单独成段：留作下一段前缀，避免出现空白消息或撑破单段上限。
+  const flush = () => { if (current && current.trim()) { segments.push(current); current = ""; } };
   for (const token of tokens) {
     if (token.length > limit) {
       flush();
       const pieces = hardSplit(token, limit);
       for (let index = 0; index < pieces.length - 1; index += 1) segments.push(pieces[index]);
       current = pieces[pieces.length - 1] ?? "";
-      continue;
+    } else {
+      if (current && current.length + token.length > limit) flush();
+      current += token;
     }
-    if (current && current.length + token.length > limit) flush();
-    current += token;
+    // 空行是硬边界：即使总长没到上限，也在这里切开。
+    if (paragraphs && endsParagraph(token, delimiters)) flush();
   }
   flush();
-  return tidy(segments, minChars, limit);
+  if (current) {
+    if (segments.length) segments[segments.length - 1] += current;
+    else segments.push(current);
+    current = "";
+  }
+  const startsParagraph = paragraphs
+    ? (index: number) => index > 0 && index < segments.length && endsParagraph(segments[index - 1], delimiters)
+    : undefined;
+  return tidy(segments, minChars, limit, startsParagraph);
 }

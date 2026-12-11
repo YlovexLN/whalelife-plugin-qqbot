@@ -77,3 +77,55 @@ test("分段配置收敛：非法值回退，关闭是默认", () => {
   assert.equal(clamped.segmentIntervalMs, 0);
   assert.ok(clamped.segmentDelimiters.length <= 40);
 });
+
+test("空行强制分段：短的两段不会因为没到上限就合成一条", () => {
+  const text = "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n你那边呢 吃过了没";
+  const segments = segmentText({ text, maxChars: 300, minChars: 40 });
+  assert.equal(join(segments), text);
+  assert.equal(segments.length, 2);
+  assert.ok(segments[0].endsWith("\n\n"));
+  assert.equal(segments[1], "你那边呢 吃过了没");
+});
+
+test("单换行不是硬边界，仍按容量合并", () => {
+  const text = "第一行内容\n第二行内容";
+  const segments = segmentText({ text, maxChars: 300, minChars: 40 });
+  assert.deepEqual(segments, [text]);
+});
+
+test("paragraphs: false 回到只按容量切分的旧行为", () => {
+  const text = "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n你那边呢 吃过了没";
+  assert.deepEqual(segmentText({ text, maxChars: 300, minChars: 40, paragraphs: false }), [text]);
+});
+
+test("连续空行只算一个段落边界，不产生空白段", () => {
+  const text = "甲\n\n\n乙";
+  const segments = segmentText({ text, maxChars: 300, minChars: 40 });
+  assert.equal(join(segments), text);
+  assert.equal(segments.length, 2);
+  assert.ok(segments.every((segment) => segment.trim().length > 0));
+});
+
+test("Windows 换行同样按空行分段", () => {
+  const text = "第一段\r\n\r\n第二段";
+  const segments = segmentText({ text, maxChars: 300, minChars: 40 });
+  assert.equal(join(segments), text);
+  assert.equal(segments.length, 2);
+});
+
+test("段落内部仍然遵守单段上限", () => {
+  const text = "字".repeat(600) + "\n\n" + "另一段";
+  const segments = segmentText({ text, maxChars: 100, minChars: 40 });
+  assert.equal(join(segments), text);
+  assert.ok(segments.length > 2);
+  assert.ok(segments.every((segment) => segment.length <= 100));
+  // 前一段正好占满上限时，空行会留在下一段开头；只要不丢字即可。
+  assert.equal(segments[segments.length - 1].trim(), "另一段");
+});
+
+test("空行分段默认开启，可显式关闭", () => {
+  const defaults = sanitize({});
+  assert.equal(defaults.segmentParagraphs, true);
+  assert.equal(sanitize({ segmentParagraphs: false }).segmentParagraphs, false);
+});
+
