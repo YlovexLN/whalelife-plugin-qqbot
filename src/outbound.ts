@@ -221,6 +221,9 @@ export class Outbound {
     if (segmented && chunks.length > settings.segmentMaxParts && settings.segmentParagraphs) {
       chunks = segmentText({ ...splitOptions, paragraphs: false });
     }
+    // 段落空行只是切分标记，不该发出去：去掉每段首尾空白，顺带挡掉纯空白段。
+    // 必须在算指纹与写账本之前规整，续发才会重放真正发出去的内容。
+    chunks = chunks.map((chunk) => chunk.trim()).filter((chunk) => chunk.length > 0);
     if (segmented && chunks.length > settings.segmentMaxParts) {
       throw new Error("分段后共 " + chunks.length + " 条，超过上限 " + settings.segmentMaxParts + " 条，没有发送任何内容；请提高单段字符数、调整分段规则，或在设置里放宽上限");
     }

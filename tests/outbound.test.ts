@@ -163,11 +163,39 @@ test("空行分段：两段短回复会发成两条消息", async () => {
   const text = "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n你那边呢 吃过了没";
   await h.outbound.send({ peer: "c2c:U1", text, replyTo: "M20" });
   assert.equal(h.calls.length, 2);
-  assert.equal(h.calls[0].body.content, "在看窗外 天黑得早 雪压着屋檐 一直没化\n\n");
+  // 段落空行只用于切分，发出去的两条都不带首尾空白。
+  assert.equal(h.calls[0].body.content, "在看窗外 天黑得早 雪压着屋檐 一直没化");
   assert.equal(h.calls[1].body.content, "你那边呢 吃过了没");
   assert.deepEqual(h.calls.map((call) => call.body.msg_seq), [1, 2]);
 });
 
+
+test("线上真实样例：段落空行不会变成一条空消息", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 40 } });
+  h.outbound.noteIncoming("c2c:U1", "M30");
+  const text = "手给我 我捂热了再还你\n\n穿得够不够 就这一件可不行";
+  await h.outbound.send({ peer: "c2c:U1", text, replyTo: "M30" });
+  assert.equal(h.calls.length, 2);
+  assert.deepEqual(h.calls.map((call) => call.body.content), ["手给我 我捂热了再还你", "穿得够不够 就这一件可不行"]);
+  assert.ok(h.calls.every((call) => call.body.content === call.body.content.trim()));
+});
+
+test("账本记录的是规整后的文本，续发不会重放空行", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 40 } });
+  h.outbound.noteIncoming("c2c:U1", "M31");
+  const text = "甲\n\n乙";
+  await h.outbound.send({ peer: "c2c:U1", text, replyTo: "M31", deliveryId: "delivery_test_trim" });
+  const ledger = [...h.files.values()].find((value: any) => value && value.texts) as any;
+  assert.deepEqual(ledger.texts, ["甲", "乙"]);
+  assert.ok(ledger.texts.every((line: string) => line === line.trim()));
+});
+
+test("连续多个空行也只切成两条，不产生空消息", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 40 } });
+  h.outbound.noteIncoming("c2c:U1", "M32");
+  await h.outbound.send({ peer: "c2c:U1", text: "甲\n\n\n\n乙", replyTo: "M32" });
+  assert.deepEqual(h.calls.map((call) => call.body.content), ["甲", "乙"]);
+});
 test("空行分段导致段数超上限时退回按长度分段，而不是整条不发", async () => {
   const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 1, segmentMaxParts: 2 } });
   h.outbound.noteIncoming("c2c:U1", "M21");
