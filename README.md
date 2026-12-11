@@ -3,7 +3,7 @@
 把 [WhaleLife](https://github.com/iinukami/whalelife) 接入 QQ 开放平台官方机器人（Bot API v2）：单聊与群内 @ 机器人都能对话，走主干公开的 `ctx.channels` 渠道契约，复用模型、人格、会话与记忆。
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
-- 版本：0.0.6
+- 版本：以 `plugin.yaml` 的 `version` 为准（本文不再重复写死）
 - 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
@@ -22,7 +22,7 @@
 
 ## 安装
 
-1. 在控制台「插件」页安装发行包 `qqbot-0.0.6.wlpkg.gz`（Docker 部署直接刷新商店即可，目录是运行时拉的），或把本目录放到宿主的 `plugins/qqbot/`。
+1. 在控制台「插件」页安装发行包（商店显示当前 `plugin.yaml` 版本，文件名形如 `qqbot-<版本>.wlpkg.gz`）；Docker 部署直接刷新商店即可，目录是运行时拉的。也可以把本目录放到宿主的 `plugins/qqbot/`。
 2. 打开设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认拿到 `READY`；页面上会显示连接状态与最近事件。
 
@@ -146,12 +146,13 @@ npx tsc --noEmit
 
 ### 发版：推标签触发
 
-1. 改 `plugin.yaml` 的 `version`（同时改 `package.json` 与本文开头的版本号），提交并推送到 `main`。
-2. 打同版本标签并推送：
+1. 改 `plugin.yaml` 的 `version`（同时改 `package.json`），提交并推送到 `main`。
+2. 用同一个版本号打标签并推送，避免手抄出错：
 
    ```sh
-   git tag -a v0.0.6 -m "qqbot 0.0.6"
-   git push origin v0.0.6
+   version="$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)"
+   git tag -a "v$version" -m "qqbot $version"
+   git push origin "v$version"
    ```
 
 3. `发布插件包` 工作流核对标签与 `plugin.yaml` 版本一致、跑测试与类型检查、打包、解包自检，再创建正式 Release 并附上安装包、字节数与 SHA-256。
@@ -179,7 +180,7 @@ npx tsc --noEmit
 Release 页面的更新日志由流水线现场生成，不维护手写文档：取**上一个版本标签到本次标签**的非合并提交，按提交标题分组（`feat` 新增、`fix` 修复、`perf`/`refactor` 优化、`revert` 回退、`docs` 文档，其余归维护或其它），并附完整差异链接。
 
 - 提交标题写成 `类型: 说明`（如 `fix: 空行不再变成空消息`）；不写类型也能发版，只是会落到「其它」。
-- 逻辑在 `.github/scripts/build-notes.mjs`，要读 `git log`，所以流水线检出必须带完整历史与标签（`fetch-depth: 0`）。本地预览：`PLUGIN_VERSION=0.0.7 GITHUB_REF_NAME=HEAD node .github/scripts/build-notes.mjs`。
+- 逻辑在 `.github/scripts/build-notes.mjs`，要读 `git log`，所以流水线检出必须带完整历史与标签（`fetch-depth: 0`）。本地预览：`PLUGIN_VERSION=<版本> GITHUB_REF_NAME=HEAD node .github/scripts/build-notes.mjs`。
 
 ### 冒烟：推代码触发
 
@@ -194,7 +195,7 @@ bash .github/scripts/build-package.sh . /tmp/qqbot-dist        # 默认主仓 v0
 ```
 
 - 输出目录必须在**插件目录之外**，否则打包器报「请选择插件目录以外的输出位置」。
-- 文件名由插件 ID 与 `plugin.yaml` 版本决定，例如 `qqbot-0.0.6.wlpkg.gz`。
+- 文件名由插件 ID 与 `plugin.yaml` 版本决定，形如 `qqbot-<版本>.wlpkg.gz`。
 - 只有与 `plugin.yaml` 版本一致的**正式** Release 才挂这个附件；投稿与复审按主仓 `market/community-packages.md` 走。
 - `.github/` 不进发行包（打包器排除点号开头的路径），`README.md`、`AGENTS.md`、`tests/` 会进包，所以文档改动只随**下一个版本**生效。
 

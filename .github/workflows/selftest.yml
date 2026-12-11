@@ -17,9 +17,9 @@ on:
         required: false
         default: ""
       previous_version:
-        description: 升级检查的起始版本（商店当前已审核版本）
+        description: 升级检查的起始版本；留空则用公开目录里当前已审核的版本，不在这里写死
         required: false
-        default: "0.0.5"
+        default: ""
       run_upgrade:
         description: 是否执行升级检查
         type: boolean

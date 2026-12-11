@@ -123,13 +123,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null | sed 's/^v//' || true)"
-          args=(-f "version=${{ steps.version.outputs.version }}")
-          if [ -n "$previous" ]; then
-            args+=(-f "previous_version=$previous")
-            echo "升级起点：$previous"
-          fi
-          gh workflow run selftest.yml --repo "$GITHUB_REPOSITORY" "${args[@]}"
+          # 升级起点交给自测按公开目录推导，这里不写死也不猜版本。
+          gh workflow run selftest.yml --repo "$GITHUB_REPOSITORY" \
+            -f "version=${{ steps.version.outputs.version }}"
           echo "已触发三平台自测：${{ steps.version.outputs.version }}"
 
       - name: 上传预演产物

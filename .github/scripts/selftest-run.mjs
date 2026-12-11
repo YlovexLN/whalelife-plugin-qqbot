@@ -22,7 +22,22 @@ const freshCatalog = resolve(argOf("fresh"));
 const upgradeCatalog = argOf("upgrade") ? resolve(argOf("upgrade")) : "";
 const id = argOf("id", "qqbot");
 const version = argOf("version");
-const previous = argOf("previous", "");
+const explicitPrevious = argOf("previous", "");
+/** 旧版从升级草稿里推导：取不是候选版本的最高版本号，避免在流水线里写死版本。 */
+function previousFromCatalog(file, current) {
+  try {
+    const both = JSON.parse(readFileSync(file, "utf8"));
+    const entry = (both.community ?? []).find((item) => item.id === id);
+    const candidates = [...new Set((entry?.verifiedReleases ?? []).map((r) => r.version).filter((v) => v && v !== current))];
+    if (!candidates.length) return "";
+    const rank = (v) => v.split(".").map(Number);
+    candidates.sort((a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < 3; i += 1) if (x[i] !== y[i]) return x[i] - y[i]; return 0; });
+    return candidates[candidates.length - 1];
+  } catch {
+    return "";
+  }
+}
+const previous = explicitPrevious || (upgradeCatalog ? previousFromCatalog(upgradeCatalog, version) : "");
 const reportPath = resolve(argOf("report", "selftest-report.json"));
 const withUpgrade = argOf("upgrade-run", "true") !== "false";
 if (!freshCatalog || !version) throw Error("用法：node selftest-run.mjs --fresh <草稿> [--upgrade <草稿>] --version <版本> [--previous <旧版>] [--report <路径>]");
