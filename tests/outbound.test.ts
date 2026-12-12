@@ -414,3 +414,33 @@ test("失败的段不占用被动回复次数", async () => {
   await assert.rejects(() => h.outbound.send({ peer: "c2c:U1", text: "甲。乙。丙。", replyTo: "M30" }));
   assert.equal(h.outbound.window("c2c:U1")!.used, 1);
 });
+
+/* ---------------- 系统标注过滤 ---------------- */
+
+const SOURCE_LABEL = '【历史来源 {"plugin":"qqbot","channel":"qqbot","platform":"QQ 官方机器人"}；消息时间 2026-12-13 00:50 UTC+8】';
+
+test("发送前去掉历史来源标注，QQ 端收不到这一段", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 1 } });
+  h.outbound.noteIncoming("c2c:U1", "M40");
+  await h.outbound.send({ peer: "c2c:U1", text: SOURCE_LABEL + "\n来了 别急 我把外头的衣裳脱了", replyTo: "M40" });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].body.content, "来了 别急 我把外头的衣裳脱了");
+});
+
+test("整条回复只有历史来源标注时不发送", async () => {
+  const h = segHarness();
+  h.outbound.noteIncoming("c2c:U1", "M41");
+  await h.outbound.send({ peer: "c2c:U1", text: SOURCE_LABEL, replyTo: "M41" });
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.outbound.lastDelivery()!.status, "skipped");
+});
+
+test("账本记录的是去掉标注后的文本，续发不会重放标注", async () => {
+  const h = segHarness({ settings: { segmentMaxChars: 300, segmentMinChars: 1 } });
+  h.outbound.noteIncoming("c2c:U1", "M42");
+  await h.outbound.send({ peer: "c2c:U1", text: SOURCE_LABEL + "\n甲\n\n乙", replyTo: "M42", deliveryId: "delivery_test_label" });
+  const ledger = [...h.files.values()].find((value: any) => value && value.texts) as any;
+  assert.deepEqual(ledger.texts, ["甲", "乙"]);
+  assert.ok(ledger.texts.every((text: string) => !text.includes("历史来源")));
+});
+

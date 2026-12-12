@@ -4,6 +4,7 @@
  */
 import { ApiError, fileTypeOf, type Api } from "./api.ts";
 import { segmentText } from "./segment.ts";
+import { stripSourceLabels } from "./source-label.ts";
 import { countsOf, fingerprintOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
 import type { Settings } from "./config.ts";
 
@@ -192,7 +193,8 @@ export class Outbound {
   }
 
   async send(message: OutgoingMessage, options?: { signal?: AbortSignal; segment?: boolean }): Promise<void> {
-    const text = typeof message.text === "string" ? message.text : "";
+    // 模型偶尔会把主干注入的【历史来源 …】标注复述进正文；那是给模型的资料，不该发到 QQ。
+    const text = stripSourceLabels(typeof message.text === "string" ? message.text : "");
     const target = parsePeer(message.peer);
     if (!target) throw new Error("peer 格式无效：" + message.peer);
     const settings = this.#settings();
