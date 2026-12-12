@@ -188,7 +188,9 @@ Release 页面的更新日志由 [orhun/git-cliff-action@v4](https://github.com/
 
 推任意分支或开 PR 会跑 `冒烟测试`：`linux/x64`、`win32/x64`、`linux/arm64` 三平台的单元测试与 `tsc --noEmit`，外加一次打包预演（产物只作工件保留 7 天，不发布）。
 
-纯文档改动（`**.md`、`.github/ISSUE_TEMPLATE/**`、许可文件）不触发 CI——改一行说明不必跑一遍全平台测试。
+纯文档与 CI 自身配置（`**.md`、`.github/ISSUE_TEMPLATE/**`、`.github/workflows/**`、`.github/cliff.toml`、许可文件）不触发 CI——改一行说明或调一条工作流不必跑一遍全平台测试。
+
+`.github/scripts/` **不在跳过范围**：`build-package.sh` 与 `verify-package.mjs` 参与打包，`selftest-*.mjs` 与 `trial-check.mjs` 参与自测，改坏了要靠普通 CI 或下次发版前发现，代价太大。
 
 ### 商店试装检查：手动触发
 

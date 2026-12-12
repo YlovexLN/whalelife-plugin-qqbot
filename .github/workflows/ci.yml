@@ -4,7 +4,8 @@
 #
 # 推代码触发冒烟：单元测试、类型检查，外加一次打包预演（只上传工件，不发布）。
 # 测试跑 linux/x64、win32/x64、linux/arm64 三个平台，不使用作者本机。
-# 纯文档改动（**.md、ISSUE_TEMPLATE、许可文件）不触发，避免为改一行说明跑一遍 CI。
+# 纯文档改动（**.md、ISSUE_TEMPLATE、许可文件）、工作流本身与 cliff 配置不触发，避免为改说明或 CI 配置跑一遍全平台。
+# 但 .github/scripts/ 不跳过：build-package.sh、verify-package.mjs 参与打包，改坏了必须在普通 CI 里暴露。
 # 商店试装检查（下载已发布版本并试装）跟本次提交无关，放在 store-check.yml 里手动触发。
 name: 冒烟测试
 
@@ -14,12 +15,16 @@ on:
     paths-ignore:
       - "**.md"
       - ".github/ISSUE_TEMPLATE/**"
+      - ".github/workflows/**"
+      - ".github/cliff.toml"
       - "LICENSE"
       - "LICENSE-ADDITIONAL"
   pull_request:
     paths-ignore:
       - "**.md"
       - ".github/ISSUE_TEMPLATE/**"
+      - ".github/workflows/**"
+      - ".github/cliff.toml"
       - "LICENSE"
       - "LICENSE-ADDITIONAL"
   workflow_dispatch:
