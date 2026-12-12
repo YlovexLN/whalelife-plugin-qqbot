@@ -5,7 +5,7 @@
 # 推 v* 标签时打包并发正式 Release；workflow_dispatch 默认只预演（dry_run=true），不产生 Release。
 # 打包器来自主仓 iinukami/whalelife 的固定引用，本仓不复制一份。
 # 更新日志由 orhun/git-cliff-action@v4 按「上一个版本标签..本次标签」的提交生成（配置见 .github/cliff.toml），
-# 再由 build-notes.mjs 拼上安装包信息与兼容性；所以检出要带完整历史与标签。
+# 安装包信息与兼容性在同一个作业里直接拼上；所以检出要带完整历史与标签。
 name: 发布插件包
 
 on:
@@ -143,19 +143,38 @@ jobs:
         env:
           OUTPUT: ${{ runner.temp }}/changelog.md
 
+      # 更新日志由 git-cliff 生成，安装包信息与兼容性在这里直接拼，不再依赖额外脚本。
       - name: 生成发行说明
         env:
           PKG_NAME: ${{ steps.pack.outputs.filename }}
           PKG_SIZE: ${{ steps.pack.outputs.size }}
           PKG_SHA: ${{ steps.pack.outputs.sha256 }}
           PLUGIN_VERSION: ${{ steps.version.outputs.version }}
-          # 预演（非标签）没有 git-cliff 产物，build-notes.mjs 会退回按 git log 现算。
-          CHANGELOG_FILE: ${{ runner.temp }}/changelog.md
-          PREVIOUS_TAG: ${{ steps.range.outputs.previous }}
+          PREVIOUS: ${{ steps.range.outputs.previous }}
+          TARGET: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          node .github/scripts/build-notes.mjs > "$RUNNER_TEMP/notes.md"
-          cat "$RUNNER_TEMP/notes.md"
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            printf '## 安装包\n\n'
+            printf -- '- 文件：`%s`\n' "$PKG_NAME"
+            printf -- '- 大小：%s 字节\n' "$PKG_SIZE"
+            printf -- '- SHA-256：`%s`\n' "$PKG_SHA"
+            printf -- '- 插件版本：`%s`\n' "$PLUGIN_VERSION"
+            printf -- '- 打包器：`iinukami/whalelife@%s`\n' "$WHALELIFE_REF"
+            printf '\n## 更新日志\n\n'
+            cat "$RUNNER_TEMP/changelog.md"
+            if [ -n "${PREVIOUS:-}" ]; then
+              printf '\n**完整差异**：%s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$PREVIOUS" "$TARGET"
+            fi
+            printf '\n## 兼容性\n\n'
+            printf -- '- 插件 ID：`qqbot`\n'
+            printf -- '- 适用 WhaleLife：`apiVersion 1.x`（本包使用主仓 `%s` 打包）\n' "$WHALELIFE_REF"
+            printf -- '- 系统 / 架构：`any` / `any`（纯 Node 内置能力，无原生依赖）\n'
+            printf -- '- 必需插件：无（只依赖宿主 `web`、`channels` 服务）\n'
+            printf -- '- 已测环境：`linux/x64`、`linux/arm64`、`win32/x64`（GitHub 托管 runner）\n'
+          } > "$notes"
+          cat "$notes"
 
       - name: 发布
         if: github.ref_type == 'tag' && inputs.dry_run != true

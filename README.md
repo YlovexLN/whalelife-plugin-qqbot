@@ -180,9 +180,9 @@ npx tsc --noEmit
 Release 页面的更新日志由 [orhun/git-cliff-action@v4](https://github.com/orhun/git-cliff-action) 生成，配置在 `.github/cliff.toml`：取**上一个版本标签到本次标签**的非合并提交，按提交标题分组（`feat` 新增、`fix` 修复、`perf`/`refactor` 优化、`revert` 回退、`docs` 文档、`test` 测试、`ci`/`build` 构建与集成、`chore`/`style` 维护，其余归「其它」），并附完整差异链接。
 
 - 提交标题写成 `类型: 说明`（如 `fix: 空行不再变成空消息`）；不写类型也能发版，只是会落到「其它」。改分组规则改 `.github/cliff.toml` 的 `commit_parsers`。
-- 流水线里 git-cliff 只负责更新日志正文，安装包信息与兼容性仍由 `.github/scripts/build-notes.mjs` 拼装；该脚本在拿不到 git-cliff 产物时（本地预览、预演）会退回按 `git log` 现算。
+- 安装包信息（文件、字节数、SHA-256、版本、打包器）与兼容性两段由发版工作流直接用 shell 拼，更新日志正文全部来自 git-cliff。
 - 检出必须带完整历史与标签（`fetch-depth: 0`、`fetch-tags: true`），否则取不到区间提交。
-- 本地预览：`PLUGIN_VERSION=<版本> GITHUB_REF_NAME=HEAD node .github/scripts/build-notes.mjs`。
+- 本地预览更新日志：`git cliff --config .github/cliff.toml <上一个标签>..HEAD`（需要装 [git-cliff](https://github.com/orhun/git-cliff)）。
 
 ### 冒烟：推代码触发
 
