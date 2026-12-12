@@ -4,11 +4,12 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 // 打印发行说明到 stdout，由工作流重定向成 notes.md。
-// 更新日志现算，不读手写文档：推 v* 标签触发发布会话时，取「上一个版本标签..本次标签」的
-// 非合并提交，按 conventional commit 的类型分组，写进 Release 页面。
-// 因此检出必须带完整历史与标签（release.yml 已设 fetch-depth: 0、fetch-tags: true）；
-// 浅克隆或非 git 目录下不阻断发版，只在更新日志处说明读不到历史。
+//
+// 更新日志优先读 CHANGELOG_FILE：流水线里由 orhun/git-cliff-action@v4 按 .github/cliff.toml
+// 生成「上一个版本标签..本次标签」的分组结果。本地预览或该文件缺失时，退回按 git log 现算，
+// 所以浅克隆、非 git 目录下也不会阻断发版，只在更新日志处说明读不到历史。
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 
 const e = process.env;
 const b = String.fromCharCode(96);
@@ -29,9 +30,23 @@ function currentRef() {
   return "HEAD";
 }
 
-/** 上一个版本标签：从本次引用的父提交向前找最近的 v* 标签。 */
-function previousTag(ref) {
+/** 上一个版本标签：优先用流水线算好的值，本地退回从父提交向前找最近的 v* 标签。 */
+function previousTagOf(ref) {
+  const passed = (e.PREVIOUS_TAG || "").trim();
+  if (passed) return passed;
   return tryGit(["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", ref + "^"]);
+}
+
+/** git-cliff 产出的更新日志；没有该文件时返回 null，交给下面的兜底逻辑。 */
+function changelogFromFile() {
+  const file = (e.CHANGELOG_FILE || "").trim();
+  if (!file) return null;
+  try {
+    const text = readFileSync(file, "utf8").trim();
+    return text ? text.split(/\r?\n/) : null;
+  } catch {
+    return null;
+  }
 }
 
 const GROUPS = [
@@ -72,13 +87,13 @@ function readCommits(range) {
   return commits;
 }
 
-/** 更新日志正文：按提交生成，返回 markdown 行。 */
-function changelog() {
+/** 兜底：按提交现算更新日志。 */
+function changelogFromGit() {
   const problem = historyProblem();
   if (problem) return ["> " + problem];
 
   const ref = currentRef();
-  const prev = previousTag(ref);
+  const prev = previousTagOf(ref);
   const all = readCommits(prev ? prev + ".." + ref : ref);
   const commits = prev ? all : all.slice(0, MAX_WITHOUT_TAG);
   if (!commits.length) return ["本版没有可列出的提交。"];
@@ -100,13 +115,19 @@ function changelog() {
   }
   const other = buckets.get(OTHER);
   if (other) lines.push("", "### " + OTHER, "", ...other);
-
-  const repo = (e.GITHUB_REPOSITORY || "").trim();
-  if (repo && prev) {
-    lines.push("", "**完整差异**：https://github.com/" + repo + "/compare/" + prev + "..." + ref);
-  }
   return lines;
 }
+
+/** 与上一个版本的完整差异链接。 */
+function compareLines() {
+  const repo = (e.GITHUB_REPOSITORY || "").trim();
+  const ref = currentRef();
+  const prev = previousTagOf(ref);
+  if (!repo || !prev || prev === ref) return [];
+  return ["", "**完整差异**：https://github.com/" + repo + "/compare/" + prev + "..." + ref];
+}
+
+const changelog = changelogFromFile() ?? changelogFromGit();
 
 const lines = [
   "## 安装包",
@@ -119,7 +140,8 @@ const lines = [
   "",
   "## 更新日志",
   "",
-  ...changelog(),
+  ...changelog,
+  ...compareLines(),
   "",
   "## 兼容性",
   "",

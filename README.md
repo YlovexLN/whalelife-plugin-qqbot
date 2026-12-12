@@ -175,12 +175,14 @@ npx tsc --noEmit
 - 同一版本里不能同时出现 `any/any` 和具体平台记录，校验器会判「同版本的平台匹配重复」。`any/any` 虽能通配全部平台，但语义是「未分平台验证」。
 - 商店目录由宿主运行时从主仓 `raw.githubusercontent.com` 拉取，附件从 GitHub Release 下载；**Docker 容器需要能出网**，否则商店报「暂时无法核对社区插件的审核记录」。
 
-### 更新日志：按提交生成
+### 更新日志：git-cliff 按提交生成
 
-Release 页面的更新日志由流水线现场生成，不维护手写文档：取**上一个版本标签到本次标签**的非合并提交，按提交标题分组（`feat` 新增、`fix` 修复、`perf`/`refactor` 优化、`revert` 回退、`docs` 文档，其余归维护或其它），并附完整差异链接。
+Release 页面的更新日志由 [orhun/git-cliff-action@v4](https://github.com/orhun/git-cliff-action) 生成，配置在 `.github/cliff.toml`：取**上一个版本标签到本次标签**的非合并提交，按提交标题分组（`feat` 新增、`fix` 修复、`perf`/`refactor` 优化、`revert` 回退、`docs` 文档、`test` 测试、`ci`/`build` 构建与集成、`chore`/`style` 维护，其余归「其它」），并附完整差异链接。
 
-- 提交标题写成 `类型: 说明`（如 `fix: 空行不再变成空消息`）；不写类型也能发版，只是会落到「其它」。
-- 逻辑在 `.github/scripts/build-notes.mjs`，要读 `git log`，所以流水线检出必须带完整历史与标签（`fetch-depth: 0`）。本地预览：`PLUGIN_VERSION=<版本> GITHUB_REF_NAME=HEAD node .github/scripts/build-notes.mjs`。
+- 提交标题写成 `类型: 说明`（如 `fix: 空行不再变成空消息`）；不写类型也能发版，只是会落到「其它」。改分组规则改 `.github/cliff.toml` 的 `commit_parsers`。
+- 流水线里 git-cliff 只负责更新日志正文，安装包信息与兼容性仍由 `.github/scripts/build-notes.mjs` 拼装；该脚本在拿不到 git-cliff 产物时（本地预览、预演）会退回按 `git log` 现算。
+- 检出必须带完整历史与标签（`fetch-depth: 0`、`fetch-tags: true`），否则取不到区间提交。
+- 本地预览：`PLUGIN_VERSION=<版本> GITHUB_REF_NAME=HEAD node .github/scripts/build-notes.mjs`。
 
 ### 冒烟：推代码触发
 

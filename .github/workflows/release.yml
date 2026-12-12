@@ -4,7 +4,8 @@
 #
 # 推 v* 标签时打包并发正式 Release；workflow_dispatch 默认只预演（dry_run=true），不产生 Release。
 # 打包器来自主仓 iinukami/whalelife 的固定引用，本仓不复制一份。
-# 更新日志由 build-notes.mjs 按「上一个版本标签..本次标签」的提交现场生成，所以检出要带完整历史。
+# 更新日志由 orhun/git-cliff-action@v4 按「上一个版本标签..本次标签」的提交生成（配置见 .github/cliff.toml），
+# 再由 build-notes.mjs 拼上安装包信息与兼容性；所以检出要带完整历史与标签。
 name: 发布插件包
 
 on:
@@ -42,7 +43,7 @@ jobs:
       - name: 检出插件仓
         uses: actions/checkout@v4
         with:
-          # 默认浅克隆只有 1 个提交且没有标签，build-notes.mjs 就取不到区间提交。
+          # 默认浅克隆只有 1 个提交且没有标签，取不到区间提交，更新日志会空。
           fetch-depth: 0
           fetch-tags: true
 
@@ -106,12 +107,51 @@ jobs:
           pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
           node .github/scripts/verify-package.mjs "$pkg" "${{ steps.version.outputs.version }}"
 
+      # 更新日志交给 git-cliff：按 .github/cliff.toml 的分组规则从提交生成。
+      - name: 确定更新日志范围
+        id: range
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          # 推标签发版时用标签；手动预演没有标签，用 HEAD 预览「上一个标签之后」的提交。
+          if [ "$REF_TYPE" = "tag" ]; then
+            target="$REF_NAME"
+          else
+            target="HEAD"
+          fi
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$target^" 2>/dev/null || true)"
+          # 首个版本没有上一个标签时，从根提交开始。
+          if [ -z "$previous" ]; then
+            previous="$(git rev-list --max-parents=0 "$target" | head -1)"
+          fi
+          if [ "$REF_TYPE" = "tag" ]; then
+            args="$previous..$target --tag $target"
+          else
+            args="$previous..$target"
+          fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+          echo "更新日志区间：$previous..$target"
+
+      - name: 用 git-cliff 生成更新日志
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: .github/cliff.toml
+          args: ${{ steps.range.outputs.args }}
+        env:
+          OUTPUT: ${{ runner.temp }}/changelog.md
+
       - name: 生成发行说明
         env:
           PKG_NAME: ${{ steps.pack.outputs.filename }}
           PKG_SIZE: ${{ steps.pack.outputs.size }}
           PKG_SHA: ${{ steps.pack.outputs.sha256 }}
           PLUGIN_VERSION: ${{ steps.version.outputs.version }}
+          # 预演（非标签）没有 git-cliff 产物，build-notes.mjs 会退回按 git log 现算。
+          CHANGELOG_FILE: ${{ runner.temp }}/changelog.md
+          PREVIOUS_TAG: ${{ steps.range.outputs.previous }}
         run: |
           set -euo pipefail
           node .github/scripts/build-notes.mjs > "$RUNNER_TEMP/notes.md"
