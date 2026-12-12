@@ -13,7 +13,7 @@ body = """
 {% if entry.commits | length > 0 -%}
 ### {{ entry.group }}
 {% for commit in entry.commits -%}
-- {% if commit.scope %}**{{ commit.scope }}** · {% endif %}{{ commit.message | split(pat="\n") | first }}
+- {{ commit.message | split(pat="\n") | first }}{% if commit.scope %}（{{ commit.scope }}）{% endif %}
 {% endfor %}
 {% endif -%}
 {% endfor -%}
