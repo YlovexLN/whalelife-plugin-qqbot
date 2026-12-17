@@ -13,6 +13,28 @@ export const IMAGE_LIMIT_COUNT = 16;
 
 export type ImageBytes = { mimeType: "image/png" | "image/jpeg" | "image/webp"; data: Uint8Array };
 
+/** 合并消息正文里的图片附件行：`[附件1] 类型:图片 … URL:https://…`。 */
+const MERGED_IMAGE_LINE = /^\[附件\d+\][^\r\n]*?类型[:：]\s*图片[^\r\n]*?URL[:：]\s*(https:\/\/\S+)/u;
+/** 只下载 QQ 媒体域名下的链接，避免把正文里的任意地址当成图片抓取。 */
+const QQ_IMAGE_HOST = /(?:^|\.)(?:qq\.com\.cn|qpic\.cn)$/i;
+
+/** 从合并消息文本里提取可下载的图片 URL；去重、限长，且不超过单轮图片上限。 */
+export function mergedImageUrls(text: string): string[] {
+  const urls: string[] = [];
+  if (typeof text !== "string" || !text.includes("[附件")) return urls;
+  for (const raw of text.split(/\r?\n/)) {
+    const match = MERGED_IMAGE_LINE.exec(raw.trim());
+    if (!match) continue;
+    const url = match[1].slice(0, 2000);
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.protocol !== "https:" || !QQ_IMAGE_HOST.test(parsed.hostname)) continue;
+    if (!urls.includes(url)) urls.push(url);
+    if (urls.length >= IMAGE_LIMIT_COUNT) break;
+  }
+  return urls;
+}
+
 /** 按魔数判断真实类型：声明和内容不一致时以内容为准。 */
 export function sniffImage(bytes: Uint8Array): ImageBytes["mimeType"] | null {
   if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
@@ -85,7 +107,18 @@ export class Inbound {
   async #images(incoming: Incoming): Promise<ChannelImage[]> {
     const download = this.#options.download;
     if (!download) return [];
-    const candidates = incoming.attachments.filter((item) => item.contentType.startsWith("image/")).slice(0, IMAGE_LIMIT_COUNT);
+    const seen = new Set<string>();
+    const candidates: { url: string; contentType: string }[] = [];
+    const push = (url: string, contentType: string) => {
+      if (candidates.length >= IMAGE_LIMIT_COUNT || seen.has(url)) return;
+      seen.add(url);
+      candidates.push({ url, contentType });
+    };
+    for (const item of incoming.attachments) {
+      if (item.contentType.startsWith("image/")) push(item.url, item.contentType);
+    }
+    // 合并消息的图片不在顶层 attachments 里，只以「[附件N] 类型:图片 … URL:…」出现在正文中。
+    for (const url of mergedImageUrls(incoming.text)) push(url, "image/*");
     const images: ChannelImage[] = [];
     for (const item of candidates) {
       try {

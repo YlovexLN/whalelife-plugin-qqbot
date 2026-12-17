@@ -114,3 +114,70 @@ test("魔数识别三种允许的格式", () => {
   assert.equal(sniffImage(new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50])), "image/webp");
   assert.equal(sniffImage(new Uint8Array([1, 2, 3])), null);
 });
+
+test("合并消息正文里的图片附件会被下载并传给主干", async () => {
+  const urls: string[] = [];
+  const received: any[] = [];
+  const inbound = new Inbound({
+    settings: () => ({ ...DEFAULTS }),
+    receive: async (message) => { received.push(message); },
+    peerOf: (incoming) => directPeer(incoming.userId),
+    download: async (url) => { urls.push(url); return png(); },
+  });
+  const content = [
+    "[群聊的聊天记录]",
+    "=== 消息 1 ===",
+    "[发送者] 甲",
+    "[附件1] 类型:图片 文件名:a.png 尺寸:941x1672 大小:1.8MB URL:https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=abc&spec=0",
+    "",
+    "=== 消息 2 ===",
+    "[发送者] 乙",
+    "[消息内容] 纯文字",
+  ].join("\n");
+  const ok = await inbound.accept("C2C_MESSAGE_CREATE", { id: "M20", content, author: { user_openid: "U1" } });
+  assert.equal(ok, true);
+  assert.equal(received[0].images.length, 1);
+  assert.equal(received[0].images[0].mimeType, "image/png");
+  assert.deepEqual(urls, ["https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=abc&spec=0"]);
+  assert.equal(received[0].text, content);
+});
+
+test("合并消息里的非图片附件和非 QQ 域名不会被下载", async () => {
+  const urls: string[] = [];
+  const received: any[] = [];
+  const inbound = new Inbound({
+    settings: () => ({ ...DEFAULTS }),
+    receive: async (message) => { received.push(message); },
+    peerOf: (incoming) => directPeer(incoming.userId),
+    download: async (url) => { urls.push(url); return png(); },
+  });
+  const content = [
+    "[群聊的聊天记录]",
+    "=== 消息 1 ===",
+    "[附件1] 类型:视频 文件名:v.mp4 大小:2MB URL:https://multimedia.nt.qq.com.cn/download?fileid=video",
+    "[附件2] 类型:图片 文件名:b.png 大小:1MB URL:https://evil.example.test/b.png",
+    "[附件3] 类型:图片 文件名:c.png 大小:1MB URL:https://multimedia.nt.qq.com.cn/download?fileid=ok",
+  ].join("\n");
+  const ok = await inbound.accept("C2C_MESSAGE_CREATE", { id: "M21", content, author: { user_openid: "U1" } });
+  assert.equal(ok, true);
+  assert.deepEqual(urls, ["https://multimedia.nt.qq.com.cn/download?fileid=ok"]);
+  assert.equal(received[0].images.length, 1);
+});
+
+test("合并消息图片 URL 去重并受单轮 16 张上限约束", async () => {
+  const urls: string[] = [];
+  const received: any[] = [];
+  const inbound = new Inbound({
+    settings: () => ({ ...DEFAULTS }),
+    receive: async (message) => { received.push(message); },
+    peerOf: (incoming) => directPeer(incoming.userId),
+    download: async (url) => { urls.push(url); return png(); },
+  });
+  const lines = ["[群聊的聊天记录]", "[附件1] 类型:图片 文件名:x.png URL:https://multimedia.nt.qq.com.cn/download?fileid=same"];
+  for (let i = 2; i <= 20; i += 1) lines.push(`[附件${i}] 类型:图片 文件名:x${i}.png URL:https://multimedia.nt.qq.com.cn/download?fileid=${i}`);
+  await inbound.accept("C2C_MESSAGE_CREATE", { id: "M22", content: lines.join("\n"), author: { user_openid: "U1" } });
+  assert.equal(urls.length, 16);
+  assert.equal(new Set(urls).size, 16);
+  assert.equal(received[0].images.length, 16);
+});
+
