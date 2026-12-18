@@ -10,6 +10,7 @@ import { Outbound, directPeer, groupPeer, type DeliveryReport, type OutgoingMess
 import { countsOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
 import { intentsFor } from "./events.ts";
 import { credentials, sanitize, type Settings } from "./config.ts";
+import type { MediaSource } from "./media.ts";
 import type { ChannelImage } from "./types.ts";
 
 const IMAGE_LIMIT_BYTES = 4 * 1024 * 1024;
@@ -270,8 +271,8 @@ export class Bot {
     return await this.#outbound.resume(deliveryId, options);
   }
 
-  async sendImage(peer: string, url: string): Promise<void> {
-    await this.#outbound.sendImage(peer, url);
+  async sendImage(peer: string, source: string | MediaSource): Promise<void> {
+    await this.#outbound.sendImage(peer, source);
   }
 
   status(): BotStatus {

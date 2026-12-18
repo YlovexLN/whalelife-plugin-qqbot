@@ -95,13 +95,16 @@
 | 群聊（`groupSession=member`） | `group:<group_openid>:<member_openid>` |
 | 群聊（`groupSession=group`） | `group:<group_openid>` |
 
-工具：`qqbot_send({peer,text})`（显式一次性发送，**不分段**）、`qqbot_send_image({peer,url})`（按扩展名推断 `file_type`）、`qqbot_status()`。
+工具：`qqbot_send({peer,text})`（显式一次性发送，**不分段**）、`qqbot_send_image({peer, url | path | file_data, file_name?, file_type?})`（URL 直传，或本地文件 / base64 经 `file_data` 上传；`file_type` 按魔数与扩展名推断，可显式指定 1 图片 / 2 视频 / 3 语音 / 4 文件）、`qqbot_status()`。
 
 插件服务 `qqbot`（`apiVersion: "1.0.0"`）：
 
 ```ts
 ctx.get("qqbot").sendText(peer, text);             // 走配置里的分段规则
-ctx.get("qqbot").sendImage(peer, url);
+ctx.get("qqbot").sendImage(peer, url);             // 公网 URL
+ctx.get("qqbot").sendImage(peer, "/path/a.png");   // 本地文件路径
+ctx.get("qqbot").sendImage(peer, { path: "/path/a.png" });
+ctx.get("qqbot").sendImage(peer, { data: base64, name: "a.png" }); // base64 或 Uint8Array
 ctx.get("qqbot").status();
 ctx.get("qqbot").listDeliveries();                 // 未完成的投递（不含正文）
 ctx.get("qqbot").deliveryDetail(deliveryId);       // 逐段状态与正文
@@ -113,7 +116,7 @@ await ctx.get("qqbot").resumeDelivery(deliveryId); // 只补未发送段；存�
 1. **被动回复窗口**：用户消息事件 60 分钟内有效；单聊每条最多回 4 次、群 5 次（机器人是群主/管理员时平台放宽到 50，本插件取保守值）。开启分段后每段各占一次额度。窗口结束后默认报错，开启 `allowActiveMessage` 才改发主动消息。
 2. **主动消息频控**：单聊 10qps/20qpm（未认证 5qps/30qpm）、每用户每天 1000 条；群 60qpm（未认证 30qpm）、每群每天 1000 条。用户可在自己 QQ 里关闭「允许主动发送」，关闭后一律失败。
 3. **入站图片**：只收 PNG/JPEG/WebP，单张 ≤4 MiB、单轮 ≤16 张；GIF 与语音转写不做。附件下载失败、超限或格式不支持且正文为空时，整条消息忽略并记日志，不会以空正文交给主干。
-4. **出站富媒体**：只支持公网可访问 URL 的整文件上传，本地文件分片上传未实现。
+4. **出站富媒体**：支持公网可访问 URL，以及本地文件 / base64（`file_data`）上传；单文件上限 10 MiB，本地文件整份读入并 base64 编码，分片上传未实现。
 5. **不覆盖频道（guild）**：频道消息、频道私信、Markdown/键盘/按钮卡片都不在本期范围。
 6. **读不到好友/群成员列表**，也不能主动加好友。这与 OneBot 版 `qq` 插件能力不同，两者不能同时接同一个 QQ 号。
 7. 每个机器人建议只建一条网关连接（`shard: [0,1]`，不分片）。
@@ -134,7 +137,7 @@ await ctx.get("qqbot").resumeDelivery(deliveryId); // 只补未发送段；存�
 ## 开发
 
 ```bash
-node --test --test-concurrency=1 tests/*.test.ts   # 114 个用例，全部假 fetch / 假 WebSocket，不联网
+node --test --test-concurrency=1 tests/*.test.ts   # 单元测试，全部假 fetch / 假 WebSocket，不联网
 npx tsc --noEmit
 ```
 

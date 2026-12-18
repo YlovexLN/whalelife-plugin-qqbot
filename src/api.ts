@@ -81,7 +81,7 @@ export class Api {
     return this.#request("POST", "/v2/groups/" + encodeURIComponent(groupOpenId) + "/messages", body, signal);
   }
 
-  /** 富媒体上传（URL 方式）：返回 file_info。单聊与群聊接口不互通。 */
+  /** 富媒体上传（url 或 file_data 方式）：返回 file_info。单聊与群聊接口不互通。 */
   async uploadDirectFile(userOpenId: string, body: Record<string, unknown>, signal?: AbortSignal) {
     const payload = await this.#request("POST", "/v2/users/" + encodeURIComponent(userOpenId) + "/files", body, signal);
     return String(payload?.file_info ?? "");

@@ -4,6 +4,9 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Outbound, parsePeer, splitText } from "../src/outbound.ts";
 import { ApiError } from "../src/api.ts";
 import { DeliveryLedgers, countsOf } from "../src/delivery-ledger.ts";
@@ -91,9 +94,37 @@ test("发图先按 URL 上传再用 msg_type=7 发送", async () => {
   await h.outbound.sendImage("group:G1:U1", "https://example.com/a.png", "M5");
   assert.equal(h.calls[0].kind, "upload-group");
   assert.equal(h.calls[0].body.file_type, 1);
+  assert.deepEqual(h.calls[0].body, { file_type: 1, url: "https://example.com/a.png" });
   assert.equal(h.calls[1].body.msg_type, 7);
   assert.equal(h.calls[1].body.media.file_info, "FILE_INFO");
   assert.equal(h.calls[1].body.msg_seq, 1);
+});
+
+test("本地文件按 file_data 上传并发送", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "qqbot-outbound-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "pic.png");
+  const bytes = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  await writeFile(file, bytes);
+  const h = harness();
+  h.outbound.noteIncoming("group:G1:U1", "M7");
+  await h.outbound.sendImage("group:G1:U1", file, "M7");
+  assert.equal(h.calls[0].kind, "upload-group");
+  assert.equal(h.calls[0].body.file_type, 1);
+  assert.equal(h.calls[0].body.url, undefined);
+  assert.equal(h.calls[0].body.file_data, Buffer.from(bytes).toString("base64"));
+  assert.equal(h.calls[1].body.msg_type, 7);
+  assert.equal(h.calls[1].body.media.file_info, "FILE_INFO");
+});
+
+test("sendImage 接受 base64 对象来源", async () => {
+  const h = harness();
+  const bytes = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+  await h.outbound.sendImage("c2c:U1", { data: Buffer.from(bytes).toString("base64"), name: "photo.jpg" });
+  assert.equal(h.calls[0].kind, "upload-direct");
+  assert.equal(h.calls[0].body.file_type, 1);
+  assert.equal(h.calls[0].body.file_data, Buffer.from(bytes).toString("base64"));
+  assert.equal(h.calls[1].body.msg_type, 7);
 });
 
 test("没有回复目标时按主动消息发送", async () => {

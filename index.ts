@@ -6,6 +6,7 @@ import type { PluginContext } from "./src/context.ts";
 import { Bot } from "./src/bot.ts";
 import { CONFIG_FILE, DEFAULTS, sanitize, type Settings } from "./src/config.ts";
 import { DeliveryLedgers, countsOf } from "./src/delivery-ledger.ts";
+import type { MediaSource } from "./src/media.ts";
 import { registerSettingsPage } from "./src/page.ts";
 import { registerTools } from "./src/tools.ts";
 
@@ -38,7 +39,7 @@ export async function apply(ctx: PluginContext): Promise<void> {
     apiVersion: "1.0.0",
     status: () => bot.status(),
     sendText: (peer: string, text: string) => bot.sendText(peer, text),
-    sendImage: (peer: string, url: string) => bot.sendImage(peer, url),
+    sendImage: (peer: string, source: string | MediaSource) => bot.sendImage(peer, source),
     /** 未完成的投递摘要（不含正文）。 */
     listDeliveries: async () => (await bot.pendingDeliveries()).map((ledger) => ({
       deliveryId: ledger.deliveryId,

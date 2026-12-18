@@ -2,7 +2,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { ApiError, fileTypeOf, type Api } from "./api.ts";
+import { ApiError, type Api } from "./api.ts";
+import { prepareMediaUpload, type MediaSource } from "./media.ts";
 import { segmentText } from "./segment.ts";
 import { stripSourceLabels } from "./source-label.ts";
 import { countsOf, fingerprintOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
@@ -232,14 +233,14 @@ export class Outbound {
     await this.#deliver(message, target, (msgId, seq) => ({ msg_type: 0, content: "", ...(msgId ? { msg_id: msgId, msg_seq: seq } : {}) }), chunks, { segmented, signal });
   }
 
-  /** 富媒体：先按 URL 上传拿 file_info，再用 msg_type=7 发送。 */
-  async sendImage(peer: string, url: string, replyTo?: string): Promise<void> {
+  /** 富媒体：URL 直接按 url 上传，本地文件或 base64 用 file_data 上传；拿到 file_info 后用 msg_type=7 发送。 */
+  async sendImage(peer: string, source: string | MediaSource, replyTo?: string): Promise<void> {
     const target = parsePeer(peer);
     if (!target) throw new Error("peer 格式无效：" + peer);
-    const fileType = fileTypeOf(url);
+    const upload = await prepareMediaUpload(source);
     const fileInfo = target.kind === "direct"
-      ? await this.#api.uploadDirectFile(target.user, { file_type: fileType, url }, this.#signal)
-      : await this.#api.uploadGroupFile(target.group, { file_type: fileType, url }, this.#signal);
+      ? await this.#api.uploadDirectFile(target.user, upload, this.#signal)
+      : await this.#api.uploadGroupFile(target.group, upload, this.#signal);
     if (!fileInfo) throw new Error("上传富媒体失败：没有拿到 file_info");
     await this.#deliver({ peer, text: "[image]", replyTo }, target, (msgId, seq) => ({
       msg_type: 7,
