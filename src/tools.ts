@@ -13,6 +13,12 @@ type BotLike = {
 
 const PEER_HELP = "peer 形如 c2c:<用户openid> 或 group:<群openid>[:<成员openid>]，可从会话或 /qqbot 日志里取得";
 
+/** 工具失败必须回成文本：宿主把注册工具抛出的异常当作插件故障，整插件会被判 failed 并断开连接。 */
+function failureText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return "发送失败：" + (message.trim() || "未知错误");
+}
+
 export function registerTools(ctx: PluginContext, bot: BotLike): void {
   ctx.tools.register({
     name: "qqbot_send",
@@ -27,8 +33,10 @@ export function registerTools(ctx: PluginContext, bot: BotLike): void {
       const text = String(args?.text ?? "");
       if (!peer) return "缺少 peer";
       if (!text.trim()) return "缺少 text";
-      // 工具是显式的一次性发送：不分段，避免模型以为只发了一条却刷出多条消息。
-      await bot.sendText(peer, text, { segment: false });
+      try {
+        // 工具是显式的一次性发送：不分段，避免模型以为只发了一条却刷出多条消息。
+        await bot.sendText(peer, text, { segment: false });
+      } catch (error) { return failureText(error); }
       return "已发送";
     },
   });
@@ -59,9 +67,11 @@ export function registerTools(ctx: PluginContext, bot: BotLike): void {
       const fileType = typeof args?.file_type === "number" && Number.isInteger(args.file_type) && args.file_type >= 1 && args.file_type <= 4
         ? args.file_type : undefined;
       const explicit: { fileType?: number } = fileType === undefined ? {} : { fileType };
-      if (url) await bot.sendImage(peer, { url, ...(name ? { name } : {}), ...explicit });
-      else if (path) await bot.sendImage(peer, { path, ...explicit });
-      else await bot.sendImage(peer, { data: fileData, ...(name ? { name } : {}), ...explicit });
+      try {
+        if (url) await bot.sendImage(peer, { url, ...(name ? { name } : {}), ...explicit });
+        else if (path) await bot.sendImage(peer, { path, ...explicit });
+        else await bot.sendImage(peer, { data: fileData, ...(name ? { name } : {}), ...explicit });
+      } catch (error) { return failureText(error); }
       return "已发送";
     },
   });
