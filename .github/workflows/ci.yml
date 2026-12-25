@@ -104,3 +104,47 @@ jobs:
           path: ${{ runner.temp }}/dist/*.wlpkg.gz
           if-no-files-found: error
           retention-days: 7
+
+  bench:
+    name: 冷启动与内存基准（linux-x64）
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 准备基线提交工作树
+        run: |
+          set -euo pipefail
+          base_ref="${{ github.event.before }}"
+          if [ -z "$base_ref" ] || [ "$base_ref" = "0000000000000000000000000000000000000000" ]; then
+            base_ref="HEAD~1"
+          fi
+          git worktree add --detach "$RUNNER_TEMP/base" "$base_ref"
+          # 基线目录统一用本次的基准脚本，保证测量逻辑一致
+          mkdir -p "$RUNNER_TEMP/base/.github/scripts"
+          cp .github/scripts/bench-startup.mjs "$RUNNER_TEMP/base/.github/scripts/"
+
+      - name: 测量优化前基线与当前提交
+        run: |
+          set -euo pipefail
+          node .github/scripts/bench-startup.mjs "$RUNNER_TEMP/base" --rounds 31 --ledgers 100 --label base > "$RUNNER_TEMP/bench-base.json"
+          node .github/scripts/bench-startup.mjs "$PWD" --rounds 31 --ledgers 100 --label candidate > "$RUNNER_TEMP/bench-candidate.json"
+          node .github/scripts/bench-compare.mjs "$RUNNER_TEMP/bench-base.json" "$RUNNER_TEMP/bench-candidate.json" | tee "$RUNNER_TEMP/bench-table.md"
+          cat "$RUNNER_TEMP/bench-table.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传基准结果
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-result
+          path: |
+            ${{ runner.temp }}/bench-base.json
+            ${{ runner.temp }}/bench-candidate.json
+          if-no-files-found: error
+          retention-days: 14
