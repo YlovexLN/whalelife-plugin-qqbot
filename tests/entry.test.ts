@@ -50,6 +50,7 @@ type Harness = {
   warns: string[];
   adapters: any[];
   disposers: Array<() => void>;
+  services: Record<string, any>;
 };
 
 function context(settings: Record<string, unknown>): Harness {
@@ -57,6 +58,7 @@ function context(settings: Record<string, unknown>): Harness {
   const warns: string[] = [];
   const adapters: any[] = [];
   const disposers: Array<() => void> = [];
+  const services: Record<string, any> = {};
   const ctx: any = {
     apiVersion: "1.0.0",
     logger: {
@@ -80,14 +82,14 @@ function context(settings: Record<string, unknown>): Harness {
     },
     web: { page: () => () => {}, api: () => () => {} },
     tools: { register: () => () => {} },
-    provide() {},
+    provide(name: string, value: any) { services[name] = value; },
     effect(fn: () => unknown) {
       const value = fn();
       if (typeof value === "function") disposers.push(value as () => void);
       return value;
     },
   };
-  return { ctx, received, warns, adapters, disposers };
+  return { ctx, received, warns, adapters, disposers, services };
 }
 
 async function boot(settings: Record<string, unknown>, imageBytes: Uint8Array) {
@@ -196,4 +198,39 @@ test("生产入口：无正文且附件不可用时不再交给主干", async (t
 
   assert.equal(app.received.length, 0);
   assert.ok(app.warns.some((item) => item.includes("没有可用正文或图片")));
+});
+
+test("生产入口：启动期间不读取历史投递账本，首次发送媒体时正常加载并发送", async (t) => {
+  const h = context(SETTINGS);
+  const ledgerReads: string[] = [];
+  const sentBodies: any[] = [];
+  h.ctx.config.read = async (file?: string) => {
+    if (file && file !== 'config.json') ledgerReads.push(file);
+    return file === 'deliveries.json' ? { version: 1, items: [] } : (file === undefined || file === 'config.json' ? SETTINGS : {});
+  };
+  const globals = globalThis as any;
+  const prevFetch = globals.fetch;
+  const prevWs = globals.WebSocket;
+  class FakeWebSocket extends FakeSocket {
+    constructor(url: string) { super(); void url; }
+  }
+  globals.WebSocket = FakeWebSocket;
+  globals.fetch = async (url: string, init?: any) => {
+    const target = String(url);
+    if (init?.body && target.includes('/files')) sentBodies.push(JSON.parse(init.body));
+    return jsonResponse({ id: 'M1', url: 'wss://gateway.example.test/ws', access_token: 'T', expires_in: '7200', file_info: 'FI1' });
+  };
+  t.after(() => {
+    for (const d of h.disposers) { try { d(); } catch {} }
+    globals.fetch = prevFetch;
+    globals.WebSocket = prevWs;
+  });
+  await apply(h.ctx);
+  await flush();
+  assert.deepEqual(ledgerReads, [], '启动后不应读取任何投递账本文件');
+
+  const service = h.services.qqbot;
+  await service.sendImage('c2c:U1', { file_data: Buffer.from('hello').toString('base64') });
+  assert.equal(sentBodies.length, 1, '懒加载媒体模块后上传请求应正常发出');
+  assert.equal(sentBodies[0].file_type, 4);
 });

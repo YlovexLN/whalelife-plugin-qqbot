@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import { ApiError, type Api } from "./api.ts";
-import { prepareMediaUpload, type MediaSource } from "./media.ts";
+import type { MediaSource } from "./media.ts";
 import { segmentText } from "./segment.ts";
 import { stripSourceLabels } from "./source-label.ts";
 import { countsOf, fingerprintOf, type DeliveryLedgers, type Ledger } from "./delivery-ledger.ts";
@@ -237,6 +237,8 @@ export class Outbound {
   async sendImage(peer: string, source: string | MediaSource, replyTo?: string): Promise<void> {
     const target = parsePeer(peer);
     if (!target) throw new Error("peer 格式无效：" + peer);
+    // 懒加载媒体模块：避免冷启动时加载 node:fs/promises 与文件读取代码
+    const { prepareMediaUpload } = await import("./media.ts");
     const upload = await prepareMediaUpload(source);
     const fileInfo = target.kind === "direct"
       ? await this.#api.uploadDirectFile(target.user, upload, this.#signal)

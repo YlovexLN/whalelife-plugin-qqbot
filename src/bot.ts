@@ -161,10 +161,10 @@ export class Bot {
   get settings(): Settings { return this.#settings; }
   get account(): string { return this.#settings.appId || "unconfigured"; }
 
-  /** 首次启动：注册渠道（账号取决 AppID）+ 建立网关。 */
+  /** 首次启动：同步注册渠道并检查凭证，网关网络握手放到后台，避免阻塞插件就绪。 */
   async start(): Promise<void> {
     this.#register();
-    await this.#startGateway();
+    this.#startGateway();
   }
 
   /** 设置页保存后调用：写盘并整体重建，保证账号、权限、intents 都跟着变。 */
@@ -180,7 +180,7 @@ export class Bot {
   #restart() {
     this.#stopGateway();
     this.#register();
-    void this.#startGateway();
+    this.#startGateway();
   }
 
   #register() {
@@ -202,7 +202,7 @@ export class Bot {
     }
   }
 
-  async #startGateway(): Promise<void> {
+  #startGateway(): void {
     if (!this.#settings.enabled) { this.#setStatus("idle", "插件已停用"); return; }
     const check = credentials(this.#settings);
     if (!check.ok) { this.#setStatus("error", check.reason ?? "缺少凭证"); return; }
@@ -220,7 +220,10 @@ export class Bot {
       onStatus: (status, detail) => this.#setStatus(status, detail ?? ""),
     });
     this.#gateway = gateway;
-    await gateway.start();
+    // 获取 token 与网关地址需要多次网络往返，放到后台执行；失败由网关自身的退避重连处理。
+    void gateway.start().catch((error: any) => {
+      this.#options.logger.warn("QQ 网关启动失败：" + String(error?.message ?? error));
+    });
   }
 
   #stopGateway() {

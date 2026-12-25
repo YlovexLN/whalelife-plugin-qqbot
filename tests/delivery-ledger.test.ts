@@ -78,3 +78,22 @@ test("同一分段重复写入只保留最后一次结果", async () => {
   assert.equal(loaded!.parts.length, 1);
   assert.equal(loaded!.parts[0].state, "sent");
 });
+
+test("prune 在索引未超保留上限时不读取任何账本正文文件", async () => {
+  const files = new Map<string, unknown>();
+  const reads: string[] = [];
+  const ledgers = new DeliveryLedgers({
+    read: async <T,>(name: string) => {
+      reads.push(name);
+      return (files.get(name) ?? {}) as T;
+    },
+    save: async <T,>(name: string, value: T) => { files.set(name, value); },
+  }, () => 10);
+  for (let i = 0; i < 5; i++) {
+    const ledger = await ledgers.begin({ deliveryId: 'D' + i, peer: 'c2c:U1', texts: ['正文'], intervals: [0] });
+    await ledgers.mark(ledger, { index: 1, chars: 2, state: 'sent', msgId: 'M', seq: 1, messageId: 'P', at: new Date().toISOString() });
+  }
+  reads.length = 0;
+  await ledgers.prune();
+  assert.deepEqual(reads, ['deliveries.json'], '未超保留上限只读索引，不逐条加载账本正文');
+});

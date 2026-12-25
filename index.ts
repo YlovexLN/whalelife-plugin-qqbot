@@ -35,6 +35,7 @@ export async function apply(ctx: PluginContext): Promise<void> {
 
   ctx.effect(() => () => bot.stop());
 
+
   ctx.provide("qqbot", {
     apiVersion: "1.0.0",
     status: () => bot.status(),
@@ -74,6 +75,9 @@ export async function apply(ctx: PluginContext): Promise<void> {
   registerTools(ctx, bot);
   registerSettingsPage(ctx, bot);
   await bot.start();
-  void ledgers.prune().catch(() => undefined);
+  // 账本清理延迟到启动 60 秒后再做（未超保留上限时 prune 内部直接短路，不读账本文件），不占用冷启动资源。
+  const pruneTimer = setTimeout(() => { void ledgers.prune().catch(() => undefined); }, 60_000);
+  pruneTimer.unref?.();
+  ctx.effect(() => () => clearTimeout(pruneTimer));
   ctx.logger.info("QQ 官方机器人已启动", { account: bot.account });
 }

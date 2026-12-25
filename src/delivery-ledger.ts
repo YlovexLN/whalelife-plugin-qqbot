@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { createHash } from "node:crypto";
 
 /** 逐段投递账本：记录一次投递的原文分段与每段真实结果。
  *
@@ -54,8 +53,13 @@ export type LedgerCounts = { total: number; sent: number; notSent: number; unkno
 
 const INDEX_FILE = "deliveries.json";
 
+type CreateHash = (typeof import("node:crypto"))["createHash"];
+let cachedCreateHash: CreateHash | undefined;
+
 export function digestOf(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
+  // 延迟加载 node:crypto：插件启动时若无需读写账本正文就不必初始化哈希模块。
+  if (!cachedCreateHash) cachedCreateHash = process.getBuiltinModule("node:crypto").createHash;
+  return cachedCreateHash("sha256").update(value).digest("hex");
 }
 
 export function fingerprintOf(texts: string[]): string {
@@ -186,6 +190,8 @@ export class DeliveryLedgers {
   prune(): Promise<void> {
     return this.#serial(async () => {
       const index = await this.#index();
+      // 索引总数未超过保留上限时，必然装得下全部记录（含未完成项），无需逐条读账本文件。
+      if (index.length <= Math.max(0, this.#retention())) return;
       const keep: string[] = [];
       const finished: Array<{ id: string; updatedAt: string }> = [];
       for (const id of index) {
