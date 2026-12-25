@@ -230,7 +230,7 @@ test("生产入口：启动期间不读取历史投递账本，首次发送媒�
   assert.deepEqual(ledgerReads, [], '启动后不应读取任何投递账本文件');
 
   const service = h.services.qqbot;
-  await service.sendImage('c2c:U1', { file_data: Buffer.from('hello').toString('base64') });
+  await service.sendImage('c2c:U1', { data: Buffer.from('hello').toString('base64') });
   assert.equal(sentBodies.length, 1, '懒加载媒体模块后上传请求应正常发出');
   assert.equal(sentBodies[0].file_type, 4);
 });
