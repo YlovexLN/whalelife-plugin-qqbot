@@ -63,9 +63,9 @@ const THEME_SCRIPT = [
 ].join("\n");
 
 const STYLE = [
-  ":root{--qq-bg:#f6f7f9;--qq-fg:#22272e;--qq-card:#ffffff;--qq-muted:#eef1f5;--qq-border:#d8dee8;--qq-input:#cfd6e2;--qq-muted-fg:#5b6472;--qq-primary:#1f6feb;--qq-primary-fg:#ffffff;--qq-danger:#cf222e;--qq-danger-soft:#fff0f0;--qq-success:#1a7f37;--qq-success-soft:#effaf3}",
-  "@media (prefers-color-scheme: dark){:root:not([data-theme-mode='light']){--qq-bg:#14171c;--qq-fg:#e6e9ee;--qq-card:#1c2129;--qq-muted:#252b35;--qq-border:#323a47;--qq-input:#3d4756;--qq-muted-fg:#a3adbc;--qq-primary:#4c9aff;--qq-primary-fg:#0d1117;--qq-danger:#ff7b72;--qq-danger-soft:#3a1d22;--qq-success:#56d364;--qq-success-soft:#16311f}}",
-  ":root.dark,:root[data-theme-mode='dark']{--qq-bg:#14171c;--qq-fg:#e6e9ee;--qq-card:#1c2129;--qq-muted:#252b35;--qq-border:#323a47;--qq-input:#3d4756;--qq-muted-fg:#a3adbc;--qq-primary:#4c9aff;--qq-primary-fg:#0d1117;--qq-danger:#ff7b72;--qq-danger-soft:#3a1d22;--qq-success:#56d364;--qq-success-soft:#16311f}",
+  ":root{--qq-bg:#f6f7f9;--qq-fg:#22272e;--qq-card:#ffffff;--qq-muted:#eef1f5;--qq-border:#d8dee8;--qq-input:#cfd6e2;--qq-muted-fg:#5b6472;--qq-primary:#1f6feb;--qq-primary-fg:#ffffff;--qq-danger:#cf222e;--qq-danger-soft:#fff0f0;--qq-success:#1a7f37;--qq-success-soft:#effaf3;--qq-warning:#9a6700}",
+  "@media (prefers-color-scheme: dark){:root:not([data-theme-mode='light']){--qq-bg:#14171c;--qq-fg:#e6e9ee;--qq-card:#1c2129;--qq-muted:#252b35;--qq-border:#323a47;--qq-input:#3d4756;--qq-muted-fg:#a3adbc;--qq-primary:#4c9aff;--qq-primary-fg:#0d1117;--qq-danger:#ff7b72;--qq-danger-soft:#3a1d22;--qq-success:#56d364;--qq-success-soft:#16311f;--qq-warning:#e3b341}}",
+  ":root.dark,:root[data-theme-mode='dark']{--qq-bg:#14171c;--qq-fg:#e6e9ee;--qq-card:#1c2129;--qq-muted:#252b35;--qq-border:#323a47;--qq-input:#3d4756;--qq-muted-fg:#a3adbc;--qq-primary:#4c9aff;--qq-primary-fg:#0d1117;--qq-danger:#ff7b72;--qq-danger-soft:#3a1d22;--qq-success:#56d364;--qq-success-soft:#16311f;--qq-warning:#e3b341}",
   "*,*::before,*::after{box-sizing:border-box}[hidden]{display:none!important}",
   ":where(body){margin:0;min-height:100dvh;background:var(--wl-bg,var(--qq-bg));color:var(--wl-fg,var(--qq-fg));font:14px/1.6 var(--wl-font-sans,system-ui,-apple-system,'Segoe UI',sans-serif)}",
   ":where(.wl-page){width:100%;max-width:100%;max-width:1080px;margin:0 auto;padding:clamp(10px,2.2vw,24px);display:flex;flex-direction:column;gap:16px;min-width:0}",
@@ -98,6 +98,7 @@ const STYLE = [
   ":where(.wl-alert),#actionResult,#saveResult{display:block;padding:10px 12px;border:1px solid var(--wl-border,var(--qq-border));border-radius:8px;background:var(--wl-muted,var(--qq-muted));font-size:12px;line-height:1.6;overflow-wrap:anywhere;color:var(--wl-fg,var(--qq-fg))}",
   ":where(.wl-alert-error),#actionResult.bad,#saveResult.bad{border-color:var(--wl-danger,var(--qq-danger));background:var(--wl-danger-soft,var(--qq-danger-soft));color:var(--wl-danger,var(--qq-danger))}",
   ":where(.wl-alert-success),#actionResult.ok,#saveResult.ok{border-color:var(--wl-success,var(--qq-success));background:var(--wl-success-soft,var(--qq-success-soft));color:var(--wl-success,var(--qq-success))}",
+  ":where(.wl-alert-warning){border-color:var(--wl-warning,var(--qq-warning))}",
   ":where(.wl-table-wrap){max-width:100%;overflow-x:auto;border:1px solid var(--wl-border,var(--qq-border));border-radius:8px}",
   ":where(.wl-table){width:100%;border-collapse:collapse;font-size:13px}",
   ":where(.wl-table th),:where(.wl-table td){padding:8px 10px;border-bottom:1px solid var(--wl-border,var(--qq-border));text-align:left;vertical-align:top;overflow-wrap:anywhere}",
@@ -112,12 +113,14 @@ function badgeClass(gateway: string): string {
   return gateway === "online" ? "wl-badge wl-badge-success qq-status-badge" : gateway === "error" ? "wl-badge wl-badge-danger qq-status-badge" : "wl-badge qq-status-badge";
 }
 
-export function html(settings: Settings, status: any): string {
+export function html(settings: Settings, status: any, options: { readOnly?: boolean } = {}): string {
   const view = redacted(settings);
+  const readOnly = options.readOnly === true;
+  const dis = readOnly ? " disabled" : "";
   const secretHint = view.hasSecret ? "已保存（留空则保持不变）" : "尚未填写";
   const pendingLabel = pendingText(Number(status.pendingCount ?? 0));
   const input = (id: string, label: string, type: string, extra: string, hint = "") =>
-    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"" + id + "\">" + label + "</label><input class=\"wl-input\" id=\"" + id + "\" type=\"" + type + "\"" + extra + ">" + hint + "</div>";
+    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"" + id + "\">" + label + "</label><input class=\"wl-input\" id=\"" + id + "\" type=\"" + type + "\"" + extra + dis + ">" + hint + "</div>";
   return [
     "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">",
     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
@@ -126,12 +129,13 @@ export function html(settings: Settings, status: any): string {
     "<header class=\"wl-header\"><div><h1 class=\"wl-title\">QQ 官方机器人</h1>",
     "<p class=\"wl-desc\">通过 QQ 开放平台 Bot API v2 接入单聊与群聊。凭证只在服务端使用，不会下发到页面。</p></div>",
     "<span class=\"", badgeClass(String(status.gateway ?? "")), "\" id=\"gw\">", escapeHtml(statusText(status)), "</span></header>",
+    ...(readOnly ? ["<p class=\"wl-alert wl-alert-warning\" id=\"sleepNotice\" role=\"status\">休眠兼容模式已开启：当前不连接 QQ 网关、不接收 QQ 消息，仅提供发送工具与只读设置页；保存与测试动作已停用。要回到完整功能，请编辑插件 data/config.json 把 hibernationCompatible 设为 false 后重载插件。</p>"] : []),
     "<section class=\"wl-card wl-stack\"><h2 class=\"wl-card-title\">连接状态</h2>",
     "<div class=\"wl-row qq-stats\"><span class=\"wl-hint\" id=\"detail\">", escapeHtml(status.detail), "</span></div>",
     "<p class=\"wl-hint\">收到 <span id=\"recv\">", String(status.received), "</span> 条 · 已回复 <span id=\"sent\">", String(status.replied),
     "</span> 条 · 失败 <span id=\"fail\">", String(status.failed), "</span> 条 · intents ", String(status.intents), "</p>",
-    "<div class=\"wl-actions\"><span class=\"wl-hint\" id=\"updated\"></span><button type=\"button\" class=\"wl-btn\" id=\"refresh\">刷新状态</button>",
-    "<button type=\"button\" class=\"wl-btn\" id=\"test\">测试连接</button></div>",
+    "<div class=\"wl-actions\"><span class=\"wl-hint\" id=\"updated\"></span><button type=\"button\" class=\"wl-btn\" id=\"refresh\"" + dis + ">刷新状态</button>",
+    "<button type=\"button\" class=\"wl-btn\" id=\"test\"" + dis + ">测试连接</button></div>",
     "<p class=\"wl-alert\" id=\"actionResult\" role=\"status\" aria-live=\"polite\" hidden></p>",
     "<p class=\"wl-hint\" id=\"lastDelivery\">", escapeHtml(deliveryText(status.lastDelivery)), "</p>",
     "<p class=\"wl-alert\" id=\"pending\" role=\"status\"", pendingLabel ? "" : " hidden", ">", escapeHtml(pendingLabel), "</p></section>",
@@ -139,47 +143,51 @@ export function html(settings: Settings, status: any): string {
     "<section class=\"wl-card wl-stack\"><h2 class=\"wl-card-title\">凭证与权限</h2><div class=\"wl-grid\">",
     input("appId", "AppID", "text", " value=\"" + escapeHtml(view.appId) + "\" placeholder=\"机器人 AppID\""),
     input("appSecret", "AppSecret", "password", " autocomplete=\"new-password\" value=\"\" placeholder=\"" + escapeHtml(secretHint) + "\"", "<p class=\"wl-hint\">AppSecret 变更后需要重新保存并重连。</p>"),
-    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"permission\">权限</label><select class=\"wl-select\" id=\"permission\">",
+    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"permission\">权限</label><select class=\"wl-select\" id=\"permission\"" + dis + ">",
     "<option value=\"full\"", view.permission === "full" ? " selected" : "", ">完整（可直接使用工具）</option>",
     "<option value=\"ask\"", view.permission === "ask" ? " selected" : "", ">询问</option>",
     "<option value=\"off\"", view.permission === "off" ? " selected" : "", ">关闭（只读）</option></select>",
     "<p class=\"wl-hint\">首次连接默认「询问」。选「完整」且白名单为空时，任何能联系到机器人的人都会触发工具调用，请先填白名单。</p></div>",
     "</div></section>",
     "<section class=\"wl-card wl-stack\"><h2 class=\"wl-card-title\">消息与回复</h2><div class=\"wl-row\">",
-    "<label class=\"wl-check\"><input id=\"direct\" type=\"checkbox\"", view.direct ? " checked" : "", "><span>接收单聊消息</span></label>",
-    "<label class=\"wl-check\"><input id=\"group\" type=\"checkbox\"", view.group ? " checked" : "", "><span>接收群聊 @ 消息</span></label></div>",
-    "<div class=\"wl-grid\"><div class=\"wl-field\"><label class=\"wl-label\" for=\"groupSession\">群聊会话</label><select class=\"wl-select\" id=\"groupSession\">",
+    "<label class=\"wl-check\"><input id=\"direct\" type=\"checkbox\"", view.direct ? " checked" : "", dis, "><span>接收单聊消息</span></label>",
+    "<label class=\"wl-check\"><input id=\"group\" type=\"checkbox\"", view.group ? " checked" : "", dis, "><span>接收群聊 @ 消息</span></label></div>",
+    "<div class=\"wl-grid\"><div class=\"wl-field\"><label class=\"wl-label\" for=\"groupSession\">群聊会话</label><select class=\"wl-select\" id=\"groupSession\"" + dis + ">",
     "<option value=\"member\"", view.groupSession === "member" ? " selected" : "", ">每位群成员独立会话</option>",
     "<option value=\"group\"", view.groupSession === "group" ? " selected" : "", ">整群共用一个会话</option></select></div>",
     input("maxChars", "单条最大字符数（平台硬上限）", "number", " min=\"100\" max=\"5000\" value=\"" + view.maxChars + "\""), "</div>",
-    "<label class=\"wl-check\"><input id=\"allowActiveMessage\" type=\"checkbox\"", view.allowActiveMessage ? " checked" : "", "><span>允许主动消息（被动回复窗口结束后继续发送，受平台频控）</span></label>",
+    "<label class=\"wl-check\"><input id=\"allowActiveMessage\" type=\"checkbox\"", view.allowActiveMessage ? " checked" : "", dis, "><span>允许主动消息（被动回复窗口结束后继续发送，受平台频控）</span></label>",
     "<fieldset class=\"wl-card wl-stack\"><legend>插话</legend>",
     "<p class=\"wl-hint\">机器人还在生成回复时，同一个人再补一句会并进当前这一轮，最终只收到一条合并后的回复；关掉则排队到下一轮。</p>",
-    "<label class=\"wl-check\"><input id=\"interject\" type=\"checkbox\"", view.interject ? " checked" : "", "><span>允许插话</span></label>",
+    "<label class=\"wl-check\"><input id=\"interject\" type=\"checkbox\"", view.interject ? " checked" : "", dis, "><span>允许插话</span></label>",
     input("interjectWindowMs", "合并窗口（毫秒，0 表示立即回复）", "number", " min=\"0\" max=\"3000\" value=\"" + view.interjectWindowMs + "\"",
       "<p class=\"wl-hint\">窗口内连续发来的几条会合并成同一轮，窗口越大越容易合并，但每条消息要多等这么久。</p>"), "</fieldset>",
     "<fieldset class=\"wl-card wl-stack\"><legend>分段发送</legend>",
     "<p class=\"wl-hint\">模型只生成一次完整回复，插件按标点或换行拆成多条依次发送；关闭时保持单条行为。</p>",
-    "<div class=\"wl-row\"><label class=\"wl-check\"><input id=\"segmentEnabled\" type=\"checkbox\"", view.segmentEnabled ? " checked" : "", "><span>启用分段发送</span></label>",
-    "<label class=\"wl-check\"><input id=\"segmentDirect\" type=\"checkbox\"", view.segmentDirect ? " checked" : "", "><span>单聊启用</span></label>",
-    "<label class=\"wl-check\"><input id=\"segmentGroup\" type=\"checkbox\"", view.segmentGroup ? " checked" : "", "><span>群聊启用</span></label></div>",
+    "<div class=\"wl-row\"><label class=\"wl-check\"><input id=\"segmentEnabled\" type=\"checkbox\"", view.segmentEnabled ? " checked" : "", dis, "><span>启用分段发送</span></label>",
+    "<label class=\"wl-check\"><input id=\"segmentDirect\" type=\"checkbox\"", view.segmentDirect ? " checked" : "", dis, "><span>单聊启用</span></label>",
+    "<label class=\"wl-check\"><input id=\"segmentGroup\" type=\"checkbox\"", view.segmentGroup ? " checked" : "", dis, "><span>群聊启用</span></label></div>",
     "<div class=\"wl-grid\">",
     input("segmentMaxChars", "单段最大字符数", "number", " min=\"50\" max=\"5000\" value=\"" + view.segmentMaxChars + "\""),
     input("segmentMinChars", "单段最小字符数（尾段不足时并入上一段）", "number", " min=\"20\" max=\"1000\" value=\"" + view.segmentMinChars + "\""),
     input("segmentIntervalMs", "分段发送间隔（毫秒）", "number", " min=\"0\" max=\"10000\" value=\"" + view.segmentIntervalMs + "\""),
     input("segmentMaxParts", "最多分段数", "number", " min=\"1\" max=\"64\" value=\"" + view.segmentMaxParts + "\""), "</div>",
-    "<label class=\"wl-check\"><input id=\"segmentParagraphs\" type=\"checkbox\"", view.segmentParagraphs ? " checked" : "", "><span>空行强制分段（多段回复拆成多条）</span></label>",
+    "<label class=\"wl-check\"><input id=\"segmentParagraphs\" type=\"checkbox\"", view.segmentParagraphs ? " checked" : "", dis, "><span>空行强制分段（多段回复拆成多条）</span></label>",
     // 注意属性顺序 type="text" maxlength="40" value="..."，与既有测试断言保持一致。
     input("segmentDelimiters", "额外分段标点", "text", " maxlength=\"40\" value=\"" + escapeHtml(view.segmentDelimiters) + "\" placeholder=\"默认按 。！？!?；;… 与换行分段\""),
     "<p class=\"wl-hint\">超过最多分段数时整条回复都不发送，避免刷屏或越过平台限制；若只是空行分段导致超限，会先退回按长度分段。</p></fieldset>",
     "<div class=\"wl-grid\">",
-    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"allowUsers\">用户白名单</label><textarea class=\"wl-textarea\" id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\">", escapeHtml((view.allowUsers ?? []).join("\n")), "</textarea></div>",
-    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"allowGroups\">群白名单</label><textarea class=\"wl-textarea\" id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\">", escapeHtml((view.allowGroups ?? []).join("\n")), "</textarea></div>",
-    "</div><div class=\"wl-actions\"><button class=\"wl-btn wl-btn-primary\" id=\"save\" type=\"submit\">保存并重连</button></div>",
+    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"allowUsers\">用户白名单</label><textarea class=\"wl-textarea\" id=\"allowUsers\" placeholder=\"每行一个 openid，留空表示不限制\"" + dis + ">", escapeHtml((view.allowUsers ?? []).join("\n")), "</textarea></div>",
+    "<div class=\"wl-field\"><label class=\"wl-label\" for=\"allowGroups\">群白名单</label><textarea class=\"wl-textarea\" id=\"allowGroups\" placeholder=\"每行一个 group_openid，留空表示不限制\"" + dis + ">", escapeHtml((view.allowGroups ?? []).join("\n")), "</textarea></div>",
+    "</div>",
+    "<section class=\"wl-card wl-stack\"><h2 class=\"wl-card-title\">运行模式</h2>",
+    "<label class=\"wl-check\"><input id=\"hibernationCompatible\" type=\"checkbox\"", view.hibernationCompatible ? " checked" : "", dis, "><span>休眠兼容模式（保存后重载插件生效）</span></label>",
+    "<p class=\"wl-hint\">开启并重载后不连接 QQ 网关、不接收 QQ 消息、不注册渠道与 qqbot 服务、不注册 POST 接口，只保留发送工具与只读设置页，供宿主在空闲时释放进程；关闭并重载恢复完整功能。</p></section>",
+    "<div class=\"wl-actions\"><button class=\"wl-btn wl-btn-primary\" id=\"save\" type=\"submit\"" + dis + ">保存并重连</button></div>",
     "<p id=\"saveResult\" class=\"wl-alert\" role=\"status\" aria-live=\"polite\" hidden></p></section></form>",
     "<section class=\"wl-card wl-stack\"><h2 class=\"wl-card-title\">最近事件</h2><div class=\"wl-table-wrap\" id=\"events\">", eventsTable(status), "</div></section>",
     "<p class=\"wl-hint\">提醒：群/单聊事件属于特殊 intents，需要在 QQ 开放平台申请权限；未开通时网关会以 4014 断开。</p>",
-    "</main><script>", THEME_SCRIPT, "\n", SCRIPT, "</script></body></html>",
+    "</main><script>", THEME_SCRIPT, ...(readOnly ? [] : ["\n", SCRIPT]), "</script></body></html>",
   ].join("");
 }
 
@@ -278,7 +286,8 @@ const SCRIPT = [
   "    segmentIntervalMs: Number($('segmentIntervalMs').value),",
   "    segmentMaxParts: Number($('segmentMaxParts').value),",
   "    allowUsers: lines($('allowUsers').value),",
-  "    allowGroups: lines($('allowGroups').value)",
+  "    allowGroups: lines($('allowGroups').value),",
+  "    hibernationCompatible: $('hibernationCompatible').checked",
   "  };",
   "  busy = true;",
   "  const saveEl = $('saveResult');",
@@ -286,6 +295,7 @@ const SCRIPT = [
   "    const r = await api('/plugins/qqbot/api/settings', payload);",
   "    saveEl.className = r.ok ? 'ok' : 'bad';",
   "    if (!r.ok) { saveEl.textContent = r.error || '保存失败'; if (typeof saveEl.setAttribute === 'function') saveEl.setAttribute('role', 'alert'); busy = false; return; }",
+  "    if (r.settings && r.settings.hibernationCompatible === true) { saveEl.className = 'ok'; saveEl.textContent = '已保存；休眠兼容模式将在重载插件后生效。'; busy = false; return; }",
   "    $('appSecret').value = '';",
   "    paint(r.status);",
   "    saveEl.textContent = '已保存，正在重连…';",

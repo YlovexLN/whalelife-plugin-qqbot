@@ -59,6 +59,8 @@ export type Settings = {
   allowGroups: string[];
   reconnectMaxMs: number;
   requestTimeoutMs: number;
+  /** 休眠兼容模式：默认关闭（完整功能，常驻）；开启后只保留发送工具与只读页面，供宿主空闲释放进程。 */
+  hibernationCompatible: boolean;
 };
 
 export const CONFIG_FILE = "config.json";
@@ -89,6 +91,7 @@ export const DEFAULTS: Settings = {
   allowGroups: [],
   reconnectMaxMs: 60000,
   requestTimeoutMs: 15000,
+  hibernationCompatible: false,
 };
 
 function text(value: unknown, fallback: string, max = 200): string {
@@ -148,6 +151,7 @@ export function sanitize(raw: unknown): Settings {
     allowGroups: textList(source.allowGroups),
     reconnectMaxMs: whole(source.reconnectMaxMs, DEFAULTS.reconnectMaxMs, 1000, 600000),
     requestTimeoutMs: whole(source.requestTimeoutMs, DEFAULTS.requestTimeoutMs, 2000, 60000),
+    hibernationCompatible: flag(source.hibernationCompatible, DEFAULTS.hibernationCompatible),
   };
 }
 

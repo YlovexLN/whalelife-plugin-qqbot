@@ -4,7 +4,7 @@
 
 - 插件 ID：`qqbot`（显示名「QQ 官方机器人」）
 - 版本：以 `plugin.yaml` 的 `version` 为准（本文不再重复写死）
-- 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`、`channels`
+- 宿主 API：`1.x`（`apiVersion: 1.x`），依赖服务 `web`；默认模式还会使用 `channels` 渠道服务（休眠兼容模式不使用）
 - 许可：AGPL-3.0-only（附加条款见 LICENSE-ADDITIONAL）
 
 ## 平台支持
@@ -60,8 +60,24 @@
 | `allowUsers` / `allowGroups` | 白名单，留空表示不限制 | 空 |
 | `reconnectMaxMs` | 重连退避上限 | `60000` |
 | `requestTimeoutMs` | 单次 HTTP 超时 | `15000` |
+| `hibernationCompatible` | 休眠兼容模式：开启并重载后只保留发送工具与只读设置页，不连网关、不接收消息；保存后重载生效 | `false` |
 
 配置写在插件数据目录的 `data/config.json`，删除该文件即恢复默认。
+
+## 休眠兼容模式（可选，主干 0.1.35+）
+
+`plugin.yaml` 顶层声明了 `hibernation: true`（旧宿主忽略该字段，插件照常常驻运行）。
+
+**默认模式（`hibernationCompatible: false`）保持完整功能**：注册渠道、建立 QQ 网关长连接、提供 `qqbot` 跨插件服务、注册 POST 设置接口、用 `ctx.effect` 清理。这些能力按主干休眠契约会被宿主 **pin 为常驻**（不会休眠），这是本插件作为聊天机器人的正常状态。
+
+如果只想把本插件当作**主动发送通道**（不需要接收 QQ 消息），可在设置页勾选「休眠兼容模式」保存后**重载插件**（或手动把 `data/config.json` 的 `hibernationCompatible` 设为 `true` 后重载）。开启后：
+
+- 不连接 QQ 网关、不接收 QQ 消息，不注册渠道、不提供 `qqbot` 服务、不注册 POST 设置接口，也不使用 `ctx.effect` 与后台定时器；
+- 只注册 3 个静态工具（`qqbot_send`、`qqbot_send_image`、`qqbot_status`）与只读 GET 设置页；工具首次调用时才懒加载凭证并直接走 HTTP 接口发送；
+- 设置页变为只读（保存/测试按钮禁用），页面会提示当前处于休眠兼容模式；要回到完整模式，请把 `hibernationCompatible` 改回 `false` 并重载插件；
+- 空闲时宿主可按「插件管理 → 插件休眠」的空闲时间释放本插件进程，下一次调用工具或访问页面时自动唤醒。
+
+**注意**：修改 `hibernationCompatible` 后必须重载插件才生效；如果在插件休眠期间修改配置（或配置文件损坏回退默认值），下一次唤醒会因入口不一致被宿主拒绝并需要手动重载插件。
 
 **首次连接默认 `ask`**：只填 AppID 与 AppSecret 时，任何人发来的消息都要先在宿主里确认才会调用工具。想免确认，把权限切成 `full` **并先填白名单**——两个名单都为空时，能联系到机器人的人都会按所选档位进入宿主，影响范围取决于这台宿主启用了哪些工具。
 

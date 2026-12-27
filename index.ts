@@ -10,12 +10,32 @@ import type { MediaSource } from "./src/media.ts";
 import { registerSettingsPage } from "./src/page.ts";
 import { registerTools } from "./src/tools.ts";
 
-/** 插件入口：读配置 → 注册渠道 → 启动网关 → 挂页面、工具与服务。 */
+/** 插件入口：读配置 → 休眠兼容模式走静态只读路径，否则走完整模式（渠道 + 网关 + 服务 + 页面）。 */
 export async function apply(ctx: PluginContext): Promise<void> {
   let raw: unknown = DEFAULTS;
   try { raw = await ctx.config.read<Partial<Settings>>(CONFIG_FILE); }
   catch (error: any) { ctx.logger.info("尚未保存过配置，使用默认值", { error: String(error?.message ?? error) }); }
+  const settings = sanitize(raw);
 
+  if (settings.hibernationCompatible) {
+    // 休眠兼容模式（宿主 0.1.35+）：不连接网关、不注册渠道/服务/POST 接口、不使用 ctx.effect；
+    // 只按固定顺序注册静态工具与只读 GET 页面，清理走 ctx.signal，让宿主可在空闲时释放进程。
+    const bot = new Bot({
+      settings,
+      save: async () => { throw new Error("休眠兼容模式为只读，请修改 data/config.json 后重载插件"); },
+      channels: { register() { throw new Error("休眠兼容模式不注册渠道"); } } as any,
+      logger: ctx.logger,
+      signal: ctx.signal,
+      hibernation: true,
+    });
+    ctx.signal.addEventListener("abort", () => bot.stop(), { once: true });
+    registerTools(ctx, bot);
+    registerSettingsPage(ctx, bot, { readOnly: true });
+    ctx.logger.info("QQ 官方机器人已启动（休眠兼容模式）", { account: bot.account });
+    return;
+  }
+
+  // 默认模式：完整功能（渠道 + 网关长连接 + 跨插件服务 + POST 设置接口），按宿主契约会被 pin 保持常驻。
   // 账本只经宿主公开的插件配置读写落盘；保留条数跟随当前设置。
   let botRef: Bot | null = null;
   const ledgers = new DeliveryLedgers({
@@ -24,7 +44,7 @@ export async function apply(ctx: PluginContext): Promise<void> {
   }, () => botRef?.settings.deliveryRetention ?? DEFAULTS.deliveryRetention);
 
   const bot = new Bot({
-    settings: sanitize(raw),
+    settings,
     save: (next) => ctx.config.save(CONFIG_FILE, next),
     channels: ctx.channels as any,
     logger: ctx.logger,
@@ -34,7 +54,6 @@ export async function apply(ctx: PluginContext): Promise<void> {
   botRef = bot;
 
   ctx.effect(() => () => bot.stop());
-
 
   ctx.provide("qqbot", {
     apiVersion: "1.0.0",

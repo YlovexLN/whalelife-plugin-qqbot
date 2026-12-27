@@ -68,6 +68,8 @@ export type BotOptions = {
   timers?: { set(fn: () => void, ms: number): unknown; clear(handle: unknown): void };
   /** 逐段投递账本；缺失时发送照常，只是没有幂等与续发。 */
   ledger?: DeliveryLedgers;
+  /** 休眠兼容模式：不注册渠道、不连接网关，仅提供发送能力与只读页面。 */
+  hibernation?: boolean;
 };
 
 export type BotEvent = { at: string; kind: string; who: string; text: string; ok: boolean };
@@ -106,6 +108,7 @@ export class Bot {
   #lastError = "";
   #gatewayStatus: GatewayStatus = "idle";
   #gatewayDetail = "";
+  #hibernation = false;
   #ledger: DeliveryLedgers | undefined;
   /** 每个会话在途的一轮；有它才能把补充并进同一轮，而不是排队到下一轮。 */
   #turns = new Map<string, { opening: Promise<TurnHandle>; live: boolean }>();
@@ -118,6 +121,8 @@ export class Bot {
     this.#settings = options.settings;
     this.#now = options.now ?? Date.now;
     this.#ledger = options.ledger;
+    this.#hibernation = options.hibernation === true;
+    if (this.#hibernation) this.#gatewayDetail = "休眠兼容模式：未连接 QQ 网关，仅提供发送工具与只读设置页";
     this.#timers = options.timers ?? {
       set: (fn, ms) => setTimeout(fn, ms),
       clear: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
@@ -163,12 +168,14 @@ export class Bot {
 
   /** 首次启动：同步注册渠道并检查凭证，网关网络握手放到后台，避免阻塞插件就绪。 */
   async start(): Promise<void> {
+    if (this.#hibernation) return;
     this.#register();
     this.#startGateway();
   }
 
   /** 设置页保存后调用：写盘并整体重建，保证账号、权限、intents 都跟着变。 */
   async update(next: unknown): Promise<Settings> {
+    if (this.#hibernation) throw new Error("休眠兼容模式为只读，请修改 data/config.json 后重载插件");
     const settings = sanitize(next);
     await this.#options.save(settings);
     this.#settings = settings;
@@ -203,6 +210,7 @@ export class Bot {
   }
 
   #startGateway(): void {
+    if (this.#hibernation) { this.#setStatus("idle", "休眠兼容模式：未连接 QQ 网关，仅提供发送工具与只读设置页"); return; }
     if (!this.#settings.enabled) { this.#setStatus("idle", "插件已停用"); return; }
     const check = credentials(this.#settings);
     if (!check.ok) { this.#setStatus("error", check.reason ?? "缺少凭证"); return; }

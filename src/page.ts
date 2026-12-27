@@ -83,11 +83,27 @@ export function registerSettingsPage(ctx: PluginContext, bot: {
   status(): any;
   update(next: unknown): Promise<Settings>;
   pendingDeliveries?(): Promise<unknown[]>;
-}): void {
+}, options: { readOnly?: boolean } = {}): void {
   const pendingCount = async (): Promise<number> => {
     try { return (await bot.pendingDeliveries?.() ?? []).length; }
     catch { return 0; }
   };
+
+  if (options.readOnly) {
+    // 休眠兼容模式：只注册只读 GET 设置页，不注册任何 POST 接口（ctx.web.api 会被宿主 pin 为常驻）。
+    ctx.web.page(BASE + "settings", async (req: any, res: any) => {
+      if (req?.method && req.method !== "GET") {
+        res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("只读页面只支持 GET");
+        return;
+      }
+      const template = await loadTemplate();
+      const status = { ...bot.status(), pendingCount: await pendingCount() };
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(template.html(bot.settings, status, { readOnly: true }));
+    }, { title: "QQ 官方机器人", settings: true, navigation: true });
+    return;
+  }
 
   ctx.web.page(BASE + "settings", async (_req: any, res: any) => {
     const template = await loadTemplate();
