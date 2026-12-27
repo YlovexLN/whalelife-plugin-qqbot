@@ -227,7 +227,7 @@ test("默认模式设置页含休眠兼容模式开关，勾选保存后提示�
       : { ok: true, status },
   });
   new Function("document", "fetch", "setInterval", "setTimeout", script)(document, fetch, () => 0, (fn: () => void) => { fn(); return 0; });
-  nodes.hibernationCompatible.checked = true;
+  document.getElementById("hibernationCompatible").checked = true;
   await nodes.form.onsubmit({ preventDefault() {} });
   assert.match(nodes.saveResult.textContent, /休眠兼容模式将在重载插件后生效/);
 });
