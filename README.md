@@ -26,6 +26,8 @@
 2. 打开设置页「QQ 官方机器人」，填入 AppID 与 AppSecret，保存后插件会重新连接网关。
 3. 点「测试连接」确认拿到 `READY`；页面上会显示连接状态与最近事件。
 
+设置页已按 WhaleLife v0.1.35 的《插件 UI 规范》适配（方案 A1，引入宿主 `/ui/plugin-base.css` 与 `.wl-*` 组件，页面模板仍按需懒加载）。在旧版宿主（`/ui/plugin-base.css` 返回 404）下会自动回退到内置的低优先级样式与 `prefers-color-scheme` 配色，主题跟随 `localStorage('wl-theme')` 与宿主主题消息同步；`AppSecret` 不回显，前端动态内容使用 `textContent` 渲染。
+
 ## 在 QQ 开放平台的准备
 
 1. 到 [QQ 开放平台](https://q.qq.com/) 创建机器人，取得 **AppID** 与 **AppSecret**（Token 鉴权已废弃，只用 Access Token）。
