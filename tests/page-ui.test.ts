@@ -74,7 +74,7 @@ test("新 UI：无障碍语义、安全边界与原有控件/接口路径完整�
   const html = await renderPage();
   assert.match(html, /id="actionResult"[^>]*role="status"/u);
   assert.match(html, /id="saveResult"[^>]*role="status"/u);
-  assert.match(html, /setAttribute('role', ok ? 'status' : 'alert')|setAttribute('role', 'alert')/u);
+  assert.ok(html.includes("setAttribute('role', ok ? 'status' : 'alert')") && html.includes("setAttribute('role', 'alert')"));
   assert.ok(html.includes(":focus-visible"));
   assert.ok(html.includes("textContent"));
   assert.equal(html.includes("innerHTML"), false, "不得使用 innerHTML 注入 HTML");
