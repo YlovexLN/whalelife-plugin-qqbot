@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Bot } from "../src/bot.ts";
+import { registerTools } from "../src/tools.ts";
 import { sanitize } from "../src/config.ts";
 import { DeliveryLedgers } from "../src/delivery-ledger.ts";
 import { FakeSocket, fakeTimers, flush, jsonFetch } from "./helpers.ts";
@@ -116,6 +117,19 @@ test("工具发送用 segment:false 时保持单条消息", async () => {
   const posts = h.calls.filter((call) => call.url.includes("/v2/users/U1/messages"));
   assert.equal(posts.length, 1);
   assert.equal(JSON.parse(posts[0].init.body).content, "甲。乙。丙。");
+});
+
+test("qqbot_send 在开启分段时按空行拆成多条", async () => {
+  const h = harness({ segmentEnabled: true, segmentMaxChars: 50, segmentIntervalMs: 0 });
+  await h.bot.start();
+  await flush();
+  const tools = new Map<string, any>();
+  const ctx: any = { tools: { register(tool: any) { tools.set(tool.name, tool); return () => {}; } } };
+  registerTools(ctx, h.bot as any);
+  assert.equal(await tools.get("qqbot_send").run({ peer: "c2c:U1", text: "第一段\n\n第二段" }), "已发送");
+  const posts = h.calls.filter((call) => call.url.includes("/v2/users/U1/messages"));
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts.map((call) => JSON.parse(call.init.body).content), ["第一段", "第二段"]);
 });
 
 test("分段失败后未完成的投递可被列出，重新进入时只补发未完成段", async () => {

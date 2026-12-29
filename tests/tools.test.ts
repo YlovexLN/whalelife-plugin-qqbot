@@ -87,3 +87,11 @@ test("qqbot_send 的发送异常也返回文本而非抛出", async () => {
   const result = await tools.get("qqbot_send").run({ peer: "c2c:U1", text: "hi" });
   assert.equal(result, "发送失败：被动回复窗口已结束");
 });
+
+test("qqbot_send 不强制单条：是否分段交给插件设置决定", async () => {
+  const h = harness();
+  assert.equal(await h.tools.get("qqbot_send").run({ peer: "c2c:U1", text: "第一段\n\n第二段" }), "已发送");
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].kind, "text");
+  assert.notEqual(h.calls[0].options?.segment, false);
+});

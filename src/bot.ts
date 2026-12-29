@@ -261,7 +261,7 @@ export class Bot {
     }
   }
 
-  /** 直接发送文本；工具与主动发送用 segment:false 保持单条。 */
+  /** 直接发送文本；是否分段由设置决定，调用方可用 segment:false 强制单条。 */
   async sendText(peer: string, text: string, options?: { segment?: boolean; signal?: AbortSignal }): Promise<void> {
     await this.send({ peer, text }, options);
   }

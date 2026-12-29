@@ -34,8 +34,8 @@ export function registerTools(ctx: PluginContext, bot: BotLike): void {
       if (!peer) return "缺少 peer";
       if (!text.trim()) return "缺少 text";
       try {
-        // 工具是显式的一次性发送：不分段，避免模型以为只发了一条却刷出多条消息。
-        await bot.sendText(peer, text, { segment: false });
+        // 与普通回复共用一套分段规则：是否按段落拆条由设置页的分段开关决定。
+        await bot.sendText(peer, text);
       } catch (error) { return failureText(error); }
       return "已发送";
     },

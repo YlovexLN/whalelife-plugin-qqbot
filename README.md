@@ -113,7 +113,7 @@
 | 群聊（`groupSession=member`） | `group:<group_openid>:<member_openid>` |
 | 群聊（`groupSession=group`） | `group:<group_openid>` |
 
-工具：`qqbot_send({peer,text})`（显式一次性发送，**不分段**）、`qqbot_send_image({peer, url | path | file_data, file_name?, file_type?})`（URL 直传，或本地文件 / base64 经 `file_data` 上传；`file_type` 按魔数与扩展名推断，可显式指定 1 图片 / 2 视频 / 3 语音 / 4 文件）、`qqbot_status()`。
+工具：`qqbot_send({peer,text})`（按插件分段设置发送，开启后含空行的文本会拆成多条）、`qqbot_send_image({peer, url | path | file_data, file_name?, file_type?})`（URL 直传，或本地文件 / base64 经 `file_data` 上传；`file_type` 按魔数与扩展名推断，可显式指定 1 图片 / 2 视频 / 3 语音 / 4 文件）、`qqbot_status()`。
 
 插件服务 `qqbot`（`apiVersion: "1.0.0"`）：
 
